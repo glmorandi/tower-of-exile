@@ -294,6 +294,39 @@ pub const TUFT: &[&str] = &[
     "...eEeEEe...",
     "....EEEE....",
 ];
+pub const WATCHTOWER: &[&str] = &[
+    "k.kk.kk.k",
+    "kwkwkwkwk",
+    "kwwwwwwwk",
+    ".kgggggk.",
+    ".kgkkkgk.",
+    ".kgkkkgk.",
+    ".kgggggk.",
+    "kGGGGGGGk",
+    "kkkkkkkkk",
+];
+pub const SHRINE: &[&str] = &[
+    "....k....",
+    "...kyk...",
+    "..kyyyk..",
+    "kkyywyykk",
+    "kyywwwyyk",
+    "kkyywyykk",
+    "..kyyyk..",
+    "...kyk...",
+    "....k....",
+];
+pub const CRYPT: &[&str] = &[
+    "..kkkkk..",
+    ".kpppppk.",
+    "kpppppppk",
+    "kpkkpkkpk",
+    "kpkkpkkpk",
+    "kpppkpppk",
+    ".kpppppk.",
+    ".kpkpkpk.",
+    "..kkkkk..",
+];
 pub const PAD: &[&str] = &[
     "....gggggggg....",
     "..ggGGGGGGGGgg..",
@@ -487,6 +520,8 @@ pub(crate) struct Art {
     pub scroll: Handle<Image>,
     pub decor: [Handle<Image>; 4],
     pub pad: Handle<Image>,
+    /// In the order of `Terrain::ALL`.
+    pub terrains: [Handle<Image>; 3],
     pub gate: Handle<Image>,
     pub keep: Handle<Image>,
     pub glow: Handle<Image>,
@@ -514,6 +549,7 @@ pub(crate) fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         scroll: add(draw(SCROLL)),
         decor: [ROCK, TREE, BONES, TUFT].map(|r| add(draw(r))),
         pad: add(draw(PAD)),
+        terrains: [WATCHTOWER, SHRINE, CRYPT].map(|r| add(draw(r))),
         gate: add(draw(GATE)),
         keep: add(draw(KEEP)),
         glow: add(glow()),

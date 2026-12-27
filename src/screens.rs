@@ -366,6 +366,13 @@ fn spawn_map(commands: &mut Commands, s: &Session) {
         };
         let below = if w.is_some() { 0.55 } else { 0.05 };
         commands.spawn((OnScreen, Text2d::new(label), small.clone(), TextColor(tint), Transform::from_translation((world(*spot) - Vec2::Y * below * M).extend(8.8))));
+        if let Some(t) = game.terrain(i) {
+            let note = format!("{}\n{}", t.name(), t.effect());
+            // Under the spot, or over it along the bottom edge so it stays on the field.
+            let lift = if spot.1 > 8. { 1.15 } else { -(below + 0.5) };
+            let at = Transform::from_translation((world(*spot) + Vec2::Y * lift * M).extend(8.8));
+            commands.spawn((OnScreen, Text2d::new(note), TextFont { font_size: FontSize::Px(11.), ..default() }, TextLayout::justify(Justify::Center), TextColor(Color::srgb(1., 0.85, 0.45)), at));
+        }
     }
 }
 

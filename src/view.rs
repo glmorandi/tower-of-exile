@@ -261,6 +261,10 @@ fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
         if !taken {
             pad.tint = Color::srgba(0.8, 0.8, 0.85, 0.8);
         }
+        if let Some(terrain) = game.terrain(i) {
+            // At the pad's corner and above the sprites, so a Warden does not hide it.
+            list.add(&art.terrains[terrain as usize], world(spot) + Vec2::new(-0.45, 0.35) * M, 0.45, 5.5);
+        }
     }
 
     for stain in &fx.stains {

@@ -642,7 +642,7 @@ fn draw_spots(s: Res<Session>, window: Single<&Window>, camera: Single<(&Camera,
         let at = world(spot);
         gizmos.circle_2d(at, 0.5 * M, color(m.class).with_alpha(0.7));
         if pointer.is_some_and(|p| p.distance(at) <= 0.7 * M) {
-            for a in &m.fighter().attacks {
+            for a in &m.fighter_on(game.terrain(i)).attacks {
                 gizmos.circle_2d(at, a.range * M, color(m.class));
             }
         }
