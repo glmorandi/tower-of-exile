@@ -51,8 +51,31 @@ fn candidate(ui: &mut ChildSpawnerCommands, item: &Item, worn: Option<&Item>) {
     });
 }
 
-/// How a bag gem would sit in the build: the free socket it takes, or each support it could replace.
-fn gem_choices(ui: &mut ChildSpawnerCommands, m: &Merc, index: usize, gem: Gem) {
+/// The skill in a slot, when a support works on it.
+fn supported(m: &Merc, slot: usize, support: usize) -> Option<&'static str> {
+    match m.slots[slot].skill.map(|g| g.kind) {
+        Some(GemKind::Skill(x)) if m.fits(support, x) => Some(SKILLS[x].name),
+        _ => None,
+    }
+}
+
+/// The worn supports a bag gem could take the place of, when there is no socket to add it to.
+fn swaps(m: &Merc, gem: Gem) -> Vec<(usize, usize)> {
+    let GemKind::Support(k) = gem.kind else { return Vec::new() };
+    if let Some((slot, _)) = m.free_socket(gem.kind)
+        && supported(m, slot, k).is_some()
+    {
+        return Vec::new();
+    }
+    (0..m.slots.len())
+        .filter(|&n| supported(m, n, k).is_some())
+        .flat_map(|n| (0..m.open_supports(n)).map(move |i| (n, i)))
+        .filter(|&(n, i)| m.slots[n].supports[i].is_some())
+        .collect()
+}
+
+/// How a bag gem would sit in the build: the free socket it takes, or the one support in `swap` it would replace.
+fn gem_choice(ui: &mut ChildSpawnerCommands, m: &Merc, index: usize, gem: Gem, swap: Option<(usize, usize)>) {
     let after = |slot: usize, support: Option<usize>| {
         let mut after = m.clone();
         match support {
@@ -72,34 +95,23 @@ fn gem_choices(ui: &mut ChildSpawnerCommands, m: &Merc, index: usize, gem: Gem) 
         }
         return;
     };
-    let skill = |n: usize| match m.slots[n].skill.map(|g| g.kind) {
-        Some(GemKind::Skill(x)) if m.fits(k, x) => Some(SKILLS[x].name),
-        _ => None,
-    };
-    if let Some((slot, Some(i))) = free
-        && let Some(name) = skill(slot)
+    if let Some((n, i)) = swap
+        && let (Some(name), Some(worn)) = (supported(m, n, k), m.slots[n].supports[i])
+    {
+        row(ui, |r| {
+            button(r, format!("Replace {} on {name}", worn.name().trim_end_matches(" (support)")), Action::Swap(index, n, i), false);
+            change(r, m, &after(n, Some(i)));
+        });
+        compare(ui, &worn.support_mods(), &gem.support_mods());
+    } else if let Some((slot, Some(i))) = free
+        && let Some(name) = supported(m, slot, k)
     {
         row(ui, |r| {
             button(r, format!("Add to {name}"), Action::Socket(index), false);
             change(r, m, &after(slot, Some(i)));
         });
         compare(ui, &[], &gem.support_mods());
-        return;
-    }
-    let mut replaced = false;
-    for n in 0..m.slots.len() {
-        let Some(name) = skill(n) else { continue };
-        for i in 0..m.open_supports(n) {
-            let Some(worn) = m.slots[n].supports[i] else { continue };
-            replaced = true;
-            row(ui, |r| {
-                button(r, format!("Replace {} on {name}", worn.name().trim_end_matches(" (support)")), Action::Swap(index, n, i), false);
-                change(r, m, &after(n, Some(i)));
-            });
-            compare(ui, &worn.support_mods(), &gem.support_mods());
-        }
-    }
-    if !replaced {
+    } else {
         label(ui, "fits no open skill", 14., BAD);
     }
 }
@@ -253,9 +265,16 @@ pub(crate) fn gems(ui: &mut ChildSpawnerCommands, s: &Session) {
             if p.gems.is_empty() {
                 text(c, "No spare gems. Maps drop them.");
             }
-            paged(c, s.page, p.gems.len(), 3, |r, i| {
+            // One entry per choice, so a page stays on screen however many supports are worn.
+            let owner = |gem: Gem| gem.owner.filter(|&o| o != m.id).map(|o| p.roster.iter().find(|x| x.id == o).map_or("another Warden", |x| x.name.as_str()));
+            let entries: Vec<(usize, Option<(usize, usize)>)> = p.gems.iter().enumerate().flat_map(|(i, &gem)| {
+                let swaps = if owner(gem).is_some() { Vec::new() } else { swaps(m, gem) };
+                let none = swaps.is_empty().then_some((i, None));
+                none.into_iter().chain(swaps.into_iter().map(move |at| (i, Some(at))))
+            }).collect();
+            paged(c, s.page, entries.len(), 2, |r, n| {
+                let (i, swap) = entries[n];
                 let gem = p.gems[i];
-                let owner = gem.owner.filter(|&o| o != m.id).map(|o| p.roster.iter().find(|x| x.id == o).map_or("another Warden", |x| x.name.as_str()));
                 button(r, "Salvage", Action::SalvageGem(i), false);
                 r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), max_width: px(360), ..default() }).with_children(|d| {
                     label(d, gem.name(), 15., Color::WHITE);
@@ -264,9 +283,9 @@ pub(crate) fn gems(ui: &mut ChildSpawnerCommands, s: &Session) {
                         GemKind::Support(k) => mod_text(SUPPORTS[k].mods),
                     };
                     label(d, what, 13., DIM);
-                    match owner {
+                    match owner(gem) {
                         Some(name) => label(d, format!("bound to {name}"), 14., BAD),
-                        None => gem_choices(d, m, i, gem),
+                        None => gem_choice(d, m, i, gem, swap),
                     }
                 });
             });
@@ -364,4 +383,29 @@ pub(crate) fn specs(ui: &mut ChildSpawnerCommands, s: &Session) {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meta::Profile;
+
+    #[test]
+    fn a_full_build_offers_each_worn_support_for_replacement() {
+        let mut m = Profile::new(7).roster[0].clone();
+        m.level = 25;
+        let gem = |kind| Gem { kind, level: 1, xp: 0, owner: None };
+        // Haste works on every attack.
+        let haste = SUPPORTS.iter().position(|s| s.name == "Haste").unwrap();
+        let spare = gem(GemKind::Support(haste));
+        assert!(swaps(&m, spare).is_empty(), "an open socket means nothing to replace");
+        for n in 0..m.slots.len() {
+            for i in 0..m.open_supports(n) {
+                m.slots[n].supports[i] = Some(spare);
+            }
+        }
+        assert!(m.slots[0].skill.is_some() && m.slots[1].skill.is_none());
+        let expected: Vec<_> = (0..m.open_supports(0)).map(|i| (0, i)).collect();
+        assert_eq!(swaps(&m, spare), expected, "nothing is offered for a slot without a skill");
+    }
 }
