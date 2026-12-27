@@ -65,6 +65,8 @@ pub(crate) struct Session {
     pub dirty: bool,
     /// The statistics overlay is open over the map.
     pub stats: bool,
+    /// The wiki was opened from the title, so Esc returns there.
+    from_title: bool,
     pending: f32,
     /// Sounds and a headline waiting to be shown.
     pub sounds: Vec<Sfx>,
@@ -142,7 +144,7 @@ pub fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb(0.09, 0.09, 0.11)))
         .insert_resource(Session {
-            profile, screen: Screen::Title, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, stats: false, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
+            profile, screen: Screen::Title, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, stats: false, from_title: false, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
         })
         .init_resource::<view::Fx>()
         .add_observer(activate)
@@ -257,6 +259,10 @@ fn act(s: &mut Session, action: Action) {
     match action {
         // Builds are locked while a wave runs.
         Action::Go(screen) if !in_wave => {
+            // Changing wiki section keeps where it was opened from.
+            if !matches!(s.screen, Screen::Wiki(_)) {
+                s.from_title = s.screen == Screen::Title;
+            }
             s.screen = screen;
             s.page = 0;
             s.node = None;
@@ -428,7 +434,11 @@ fn keys(mut s: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>) {
         act(&mut s, Action::Stats);
     }
     if keys.just_pressed(Escape) && !matches!(s.screen, Screen::Title | Screen::Battle) {
-        let back = if s.profile.run.is_some() { Screen::Battle } else { Screen::Maps };
+        let back = match s.screen {
+            Screen::Wiki(_) if s.from_title => Screen::Title,
+            _ if s.profile.run.is_some() => Screen::Battle,
+            _ => Screen::Maps,
+        };
         act(&mut s, Action::Go(back));
     }
     if s.screen != Screen::Battle {
