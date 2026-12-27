@@ -771,3 +771,12 @@ fn comparing_bonuses_nets_each_kind() {
     assert!(gains.iter().any(|m| matches!(m, Mod::Damage(v) if (v - 0.3).abs() < 1e-5)));
     assert!(gains.contains(&Mod::Projectiles(1)));
 }
+
+#[test]
+fn a_commander_rank_bought_before_the_tree_stays_open() {
+    let mut p = Profile::new(7);
+    p.best_tier = 30;
+    p.commander[2] = 1;
+    assert!(p.buy_commander(2));
+    assert!(!p.buy_commander(4), "an unbought node still needs the one above");
+}

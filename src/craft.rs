@@ -145,9 +145,10 @@ impl Profile {
         COMMANDER_COST[node]
     }
 
-    /// A node opens once the one before it on its branch has a rank.
+    /// A node opens once the one before it on its branch has a rank. Ranks bought
+    /// before the tree existed keep their node open.
     pub fn commander_open(&self, node: usize) -> bool {
-        commander_parent(node).is_none_or(|parent| self.commander[parent] > 0)
+        self.commander[node] > 0 || commander_parent(node).is_none_or(|parent| self.commander[parent] > 0)
     }
 
     pub fn buy_commander(&mut self, node: usize) -> bool {
