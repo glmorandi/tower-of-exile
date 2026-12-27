@@ -1,7 +1,7 @@
 //! The menus. A screen is rebuilt from scratch whenever something changes.
 use crate::craft::{COMPONENTS, ORBS, RECIPES, Recipe};
 use crate::data::*;
-use crate::meta::{Item, Rarity, required_level};
+use crate::meta::{Item, Profile, Rarity, required_level};
 use crate::sim::Phase;
 use crate::art::Art;
 use crate::build_ui;
@@ -279,14 +279,43 @@ fn craft(ui: &mut ChildSpawnerCommands, s: &Session) {
 
 fn commander(ui: &mut ChildSpawnerCommands, s: &Session) {
     let p = &s.profile;
-    text(ui, format!("Commander points: {} (1 per best tier, 3 per pinnacle win)", p.commander_points()));
-    paged(ui, s.page, COMMANDER.len(), PAGE, |r, i| {
-        let (name, gives, max) = COMMANDER[i];
-        let rank = p.commander[i];
-        if rank < max {
-            button(r, format!("Buy ({})", crate::meta::Profile::commander_cost(i)), Action::Buy(i), false);
+    label(ui, format!("Commander skill tree | Points: {} (1 per best tier, 3 per pinnacle win)", p.commander_points()), 16., GOLD);
+    label(ui, "Bonuses for every Warden. A skill opens once the one above it has a rank.", 14., DIM);
+    columns(ui, |cols| {
+        for (branch, path) in COMMANDER_BRANCHES {
+            let node = Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, flex_basis: px(300), flex_grow: 1., max_width: px(420), ..default() };
+            cols.spawn(node).with_children(|c| {
+                label(c, branch, 18., Color::WHITE);
+                for i in path {
+                    // The line from the skill above; it lights up once the way is open.
+                    let link = if commander_parent(i).is_some() && p.commander_open(i) { GOLD } else { EDGE };
+                    c.spawn((Node { width: px(4), height: px(22), ..default() }, BackgroundColor(link)));
+                    skill_node(c, p, i);
+                }
+            });
         }
-        text(r, format!("{name} {rank}/{max}: {gives}"));
+    });
+}
+
+fn skill_node(ui: &mut ChildSpawnerCommands, p: &Profile, i: usize) {
+    let (name, gives, max) = COMMANDER[i];
+    let (rank, cost) = (p.commander[i], Profile::commander_cost(i));
+    let open = p.commander_open(i);
+    let state = match commander_parent(i) {
+        _ if rank == max => "Complete".to_string(),
+        Some(parent) if !open => format!("Locked: needs {}", COMMANDER[parent].0),
+        _ if p.commander_points() < cost => format!("Costs {cost}: not enough points"),
+        _ => format!("Tap to learn (costs {cost})"),
+    };
+    let ready = open && rank < max && p.commander_points() >= cost;
+    let shade = if rank == max { CHOSEN } else if rank > 0 { GO } else if open { IDLE } else { PANEL };
+    let edge = if ready { GOOD } else if rank > 0 { GOLD } else { EDGE };
+    tile(ui, Action::Buy(i), shade, edge, |t| {
+        t.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, width: px(260), padding: px(6).vertical(), ..default() }).with_children(|c| {
+            label(c, format!("{name} {rank}/{max}"), 16., if open { Color::WHITE } else { DIM });
+            label(c, gives, 13., DIM);
+            label(c, state, 13., if ready { GOOD } else { DIM });
+        });
     });
 }
 
