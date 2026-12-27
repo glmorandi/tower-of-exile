@@ -272,7 +272,7 @@ pub(crate) fn gems(ui: &mut ChildSpawnerCommands, s: &Session) {
                 let none = swaps.is_empty().then_some((i, None));
                 none.into_iter().chain(swaps.into_iter().map(move |at| (i, Some(at))))
             }).collect();
-            paged(c, s.page, entries.len(), 3, |r, n| {
+            paged(c, s.page, entries.len(), 2, |r, n| {
                 let (i, swap) = entries[n];
                 let gem = p.gems[i];
                 button(r, "Salvage", Action::SalvageGem(i), false);
