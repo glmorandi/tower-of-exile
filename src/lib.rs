@@ -12,6 +12,7 @@ mod stats_ui;
 mod tutorial;
 mod ui;
 mod view;
+mod wiki;
 
 use bevy::camera::ScalingMode;
 use bevy::picking::hover::Hovered;
@@ -40,6 +41,8 @@ pub(crate) enum Screen {
     Spec,
     Craft,
     Commander,
+    /// The reference pages: Wardens, skills, supports.
+    Wiki(u8),
     Battle,
 }
 

@@ -6,6 +6,7 @@ use crate::sim::Phase;
 use crate::art::Art;
 use crate::build_ui;
 use crate::tutorial;
+use crate::wiki::wiki;
 use crate::ui::*;
 use crate::{Action, M, Screen, Session, color, rarity_color, world};
 use bevy::prelude::*;
@@ -76,6 +77,7 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
             Screen::Spec => build_ui::specs(body, &s),
             Screen::Craft => craft(body, &s),
             Screen::Commander => commander(body, &s),
+            Screen::Wiki(section) => wiki(body, section, s.page, &art),
             Screen::Battle => battle(body, &s, &art),
         });
     });
@@ -109,10 +111,12 @@ fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
         });
         row(c, |r| {
             button(r, if p.muted { "Sound: off (M)" } else { "Sound: on (M)" }, Action::Mute, false);
+            button(r, "Wiki", Action::Go(Screen::Wiki(0)), false);
             if p.tutorial.is_none() {
                 button(r, "Play the tutorial", Action::Tutorial(Some(0)), false);
             }
         });
+        label(c, format!("v{}", env!("CARGO_PKG_VERSION")), 12., DIM);
     });
 }
 
@@ -126,6 +130,7 @@ fn header(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
             for (screen, value) in tabs {
                 button(r, value, Action::Go(screen), s.screen == screen);
             }
+            button(r, "Wiki", Action::Go(Screen::Wiki(0)), matches!(s.screen, Screen::Wiki(_)));
             if p.run.is_some() {
                 colored(r, "Back to the map (Esc)", Action::Go(Screen::Battle), GO);
             }

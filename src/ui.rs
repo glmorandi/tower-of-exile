@@ -89,6 +89,10 @@ pub(crate) fn paged(parent: &mut ChildSpawnerCommands, page: usize, len: usize, 
     for i in (page * size..len).take(size) {
         row(parent, |r| line(r, i));
     }
+    pager(parent, page, pages);
+}
+
+pub(crate) fn pager(parent: &mut ChildSpawnerCommands, page: usize, pages: usize) {
     if pages > 1 {
         row(parent, |r| {
             if page > 0 {
