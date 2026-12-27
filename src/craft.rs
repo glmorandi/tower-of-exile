@@ -145,8 +145,13 @@ impl Profile {
         COMMANDER_COST[node]
     }
 
+    /// A node opens once the one before it on its branch has a rank.
+    pub fn commander_open(&self, node: usize) -> bool {
+        commander_parent(node).is_none_or(|parent| self.commander[parent] > 0)
+    }
+
     pub fn buy_commander(&mut self, node: usize) -> bool {
-        if node >= 9 || self.commander[node] >= COMMANDER[node].2 || self.commander_points() < COMMANDER_COST[node] {
+        if node >= 9 || !self.commander_open(node) || self.commander[node] >= COMMANDER[node].2 || self.commander_points() < COMMANDER_COST[node] {
             return false;
         }
         self.commander[node] += 1;
