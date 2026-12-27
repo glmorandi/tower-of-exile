@@ -1,5 +1,5 @@
 //! Pixel art drawn from text at startup, so the game ships no image files.
-use crate::data::Class;
+use crate::data::{Class, LAYOUTS};
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -410,17 +410,80 @@ fn glow() -> Image {
     image(UVec2::splat(N), pixels)
 }
 
-/// Speckled ground: `base` with a few lighter and darker pixels.
-fn speckle(base: [u8; 3], seed: u32) -> Image {
-    const N: u32 = 32;
-    let mut pixels = Vec::new();
-    for i in 0..N * N {
-        let h = (i ^ seed).wrapping_mul(2_654_435_761) >> 24;
-        let shade: i16 = match h { 0..=12 => 14, 13..=40 => -9, 41..=90 => 4, _ => 0 };
-        let [r, g, b] = base.map(|c| (c as i16 + shade).clamp(0, 255) as u8);
-        pixels.extend([r, g, b, 255]);
+/// The terrain covers the map and well past it, so wide screens see no bare border. In meters.
+pub(crate) const FIELD_MIN: Vec2 = Vec2::new(-8., -4.);
+pub(crate) const FIELD_SIZE: Vec2 = Vec2::new(32., 20.);
+/// Terrain pixels per meter, close to the density of the sprites.
+const PPM: f32 = 16.;
+
+pub(crate) fn road_distance(layout: usize, p: Vec2) -> f32 {
+    LAYOUTS[layout].path.windows(2).map(|s| {
+        let (a, b) = (Vec2::from(s[0]), Vec2::from(s[1]));
+        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0., 1.);
+        p.distance(a + (b - a) * t)
+    }).fold(f32::MAX, f32::min)
+}
+
+fn hash(x: i32, y: i32) -> f32 {
+    let h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263);
+    ((h ^ (h >> 13)).wrapping_mul(1_274_126_177) >> 16) as f32 / 65535.
+}
+
+/// Smooth value noise in 0..1.
+fn noise(p: Vec2) -> f32 {
+    let (cell, f) = (p.floor().as_ivec2(), p - p.floor());
+    let f = f * f * (Vec2::splat(3.) - 2. * f);
+    let row = |y| hash(cell.x, y).lerp(hash(cell.x + 1, y), f.x);
+    row(cell.y).lerp(row(cell.y + 1), f.y)
+}
+
+/// Cobbles: each pixel belongs to the nearest jittered stone, with mortar between two of them.
+fn cobble(x: i32, y: i32) -> [u8; 3] {
+    const CELL: i32 = 5;
+    let (mut near, mut next, mut stone) = (f32::MAX, f32::MAX, 0.);
+    for cy in y / CELL - 1..=y / CELL + 1 {
+        for cx in x / CELL - 1..=x / CELL + 1 {
+            let centre = (Vec2::new(cx as f32, cy as f32) + Vec2::new(hash(cx, cy), hash(cy, cx))) * CELL as f32;
+            let d = centre.distance(Vec2::new(x as f32, y as f32));
+            if d < near {
+                (near, next, stone) = (d, near, hash(cx + 91, cy + 17));
+            } else {
+                next = next.min(d);
+            }
+        }
     }
-    image(UVec2::splat(N), pixels)
+    if next - near < 1. {
+        [62, 50, 43]
+    } else {
+        // Low contrast, so the crowd stays readable on top.
+        [[88, 72, 59], [95, 78, 63], [82, 68, 57]][(stone * 2.99) as usize]
+    }
+}
+
+/// Bare earth, dead moss and pebbles, with a worn cobbled road along the path.
+fn field(layout: usize) -> Image {
+    let size = (FIELD_SIZE * PPM).as_uvec2();
+    let mut pixels = Vec::with_capacity((size.x * size.y * 4) as usize);
+    for y in 0..size.y as i32 {
+        for x in 0..size.x as i32 {
+            let p = FIELD_MIN + Vec2::new(x as f32 + 0.5, y as f32 + 0.5) / PPM;
+            // Ragged edges.
+            let road = road_distance(layout, p) + (noise(p * 3.) - 0.5) * 0.22;
+            let rgb = if road < 0.52 {
+                cobble(x, y)
+            } else if road < 0.66 {
+                [27, 23, 24]
+            } else {
+                let patch = noise(p * 0.6) * 0.7 + noise(p * 2.1) * 0.3;
+                let base: [u8; 3] = if patch > 0.6 { [32, 39, 35] } else if patch < 0.4 { [39, 34, 35] } else { [34, 36, 40] };
+                let shade: i16 = match hash(x, y) { h if h > 0.993 => 24, h if h > 0.9 => 5, h if h < 0.1 => -5, _ => 0 };
+                base.map(|c| (c as i16 + shade).clamp(0, 255) as u8)
+            };
+            pixels.extend(rgb);
+            pixels.push(255);
+        }
+    }
+    image(size, pixels)
 }
 
 #[derive(Resource)]
@@ -440,8 +503,8 @@ pub(crate) struct Art {
     pub gate: Handle<Image>,
     pub keep: Handle<Image>,
     pub glow: Handle<Image>,
-    pub ground: Handle<Image>,
-    pub road: Handle<Image>,
+    /// Ground and road of each layout.
+    pub fields: [Handle<Image>; LAYOUTS.len()],
 }
 
 impl Art {
@@ -466,7 +529,28 @@ pub(crate) fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         gate: add(draw(GATE)),
         keep: add(draw(KEEP)),
         glow: add(glow()),
-        ground: add(speckle([34, 36, 40], 11)),
-        road: add(speckle([92, 74, 58], 97)),
+        fields: std::array::from_fn(|layout| add(field(layout))),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn road_stands_out_from_the_ground_on_every_layout() {
+        for (layout, l) in LAYOUTS.iter().enumerate() {
+            let image = field(layout);
+            let brightness = |at: (f32, f32)| {
+                let px = ((Vec2::from(at) - FIELD_MIN) * PPM).as_uvec2();
+                let c = image.get_color_at(px.x, px.y).unwrap().to_srgba();
+                c.red + c.green + c.blue
+            };
+            // Averaged, as single pixels are mortar or pebbles.
+            let mean = |points: Vec<(f32, f32)>| points.iter().map(|&p| brightness(p)).sum::<f32>() / points.len() as f32;
+            let road = mean((0..100).map(|i| crate::sim::point_at(layout, i as f32 * crate::sim::path_length(layout) / 100.)).collect());
+            let ground = mean(l.spots.to_vec());
+            assert!(road > ground * 1.4, "{}: road {road}, ground {ground}", l.name);
+        }
+    }
 }
