@@ -1,5 +1,6 @@
 //! Bevy front end: draws the profile and the running map, and feeds them input.
 mod art;
+mod build_ui;
 pub mod craft;
 pub mod data;
 pub mod meta;
@@ -7,7 +8,11 @@ mod save;
 mod screens;
 mod sfx;
 pub mod sim;
+mod stats_ui;
+mod tutorial;
+mod ui;
 mod view;
+mod wiki;
 
 use bevy::camera::ScalingMode;
 use bevy::picking::hover::Hovered;
@@ -25,6 +30,7 @@ const AUTO_DELAY: f32 = 4.;
 #[derive(Clone, Copy, PartialEq, Default)]
 pub(crate) enum Screen {
     #[default]
+    Title,
     Maps,
     Roster,
     Recruits,
@@ -35,6 +41,8 @@ pub(crate) enum Screen {
     Spec,
     Craft,
     Commander,
+    /// The reference pages: Wardens, skills, supports.
+    Wiki(u8),
     Battle,
 }
 
@@ -45,6 +53,8 @@ pub(crate) struct Session {
     /// Selected Warden (index into the roster).
     pub merc: usize,
     pub page: usize,
+    /// Gear slot the stash is filtered to.
+    pub slot: Option<meta::Slot>,
     /// Selected passive node.
     pub node: Option<usize>,
     /// Stash item being crafted.
@@ -53,6 +63,10 @@ pub(crate) struct Session {
     pub speed: u32,
     pub message: String,
     pub dirty: bool,
+    /// The statistics overlay is open over the map.
+    pub stats: bool,
+    /// The wiki was opened from the title, so Esc returns there.
+    from_title: bool,
     pending: f32,
     /// Sounds and a headline waiting to be shown.
     pub sounds: Vec<Sfx>,
@@ -82,6 +96,8 @@ pub(crate) enum Action {
     SalvageGem(usize),
     Socket(usize),
     Unsocket(usize, Option<usize>),
+    /// Put a bag gem where a support already is: gem, skill slot, socket.
+    Swap(usize, usize, usize),
     TakeNode,
     Respec,
     Zoom,
@@ -97,6 +113,12 @@ pub(crate) enum Action {
     Auto,
     /// Close a finished map and go straight to a screen.
     LeaveThen(Screen),
+    /// Leave the title screen.
+    Play,
+    Slot(Option<meta::Slot>),
+    Stats,
+    /// Move the tutorial to a step, or close it.
+    Tutorial(Option<u8>),
 }
 
 #[bevy_main]
@@ -110,7 +132,6 @@ pub fn main() {
         }),
         None => new_profile(),
     };
-    let screen = if profile.run.is_some() { Screen::Battle } else { Screen::Maps };
     App::new()
         .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
             primary_window: Some(Window {
@@ -123,12 +144,12 @@ pub fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb(0.09, 0.09, 0.11)))
         .insert_resource(Session {
-            profile, screen, merc: 0, page: 0, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
+            profile, screen: Screen::Title, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, stats: false, from_title: false, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
         })
         .init_resource::<view::Fx>()
         .add_observer(activate)
         .add_systems(Startup, (setup, art::load, sfx::load))
-        .add_systems(Update, (keys, pointer, advance, screens::rebuild, screens::refresh, screens::hover, look, view::draw, view::banner, draw_tree, sfx::play).chain())
+        .add_systems(Update, (keys, pointer, advance, screens::rebuild, screens::refresh, stats_ui::overlay, ui::hover, look, view::draw, view::banner, draw_tree, draw_spots, fit_ui, sfx::play).chain())
         .run();
 }
 
@@ -171,7 +192,8 @@ fn look(s: Res<Session>, camera: Single<(&mut Transform, &mut Projection), With<
 pub(crate) fn node_position(node: usize) -> Vec2 {
     let (ring, spoke) = (node / SPOKES, node % SPOKES);
     let angle = spoke as f32 / SPOKES as f32 * std::f32::consts::TAU;
-    (Vec2::from_angle(angle) * (1.2 + ring as f32 * 0.4) - Vec2::Y * 0.4) * M
+    // Sized and lowered to sit between the header and the panel under it.
+    (Vec2::from_angle(angle) * (1.0 + ring as f32 * 0.37) - Vec2::Y * 0.65) * M
 }
 
 pub(crate) fn color(class: Class) -> Color {
@@ -237,13 +259,38 @@ fn act(s: &mut Session, action: Action) {
     match action {
         // Builds are locked while a wave runs.
         Action::Go(screen) if !in_wave => {
+            // Changing wiki section keeps where it was opened from.
+            if !matches!(s.screen, Screen::Wiki(_)) {
+                s.from_title = s.screen == Screen::Title;
+            }
             s.screen = screen;
             s.page = 0;
             s.node = None;
         }
         Action::Go(_) => s.message = "Wait for the wave to end.".into(),
         Action::Page(page) => s.page = page,
-        Action::Pick(i) => s.merc = i,
+        Action::Pick(i) => {
+            s.merc = i;
+            s.node = None;
+            // The battle bench keeps its page; lists in the editor start over.
+            if s.screen != Screen::Battle {
+                s.page = 0;
+            }
+        }
+        Action::Play => {
+            s.screen = if p.run.is_some() { Screen::Battle } else { Screen::Maps };
+            s.page = 0;
+        }
+        Action::Stats => s.stats = !s.stats,
+        Action::Tutorial(step) => {
+            p.tutorial = step;
+            // Replaying starts from the title, which has no tutorial card.
+            if s.screen == Screen::Title {
+                s.screen = if p.run.is_some() { Screen::Battle } else { Screen::Maps };
+                s.page = 0;
+            }
+        }
+        Action::Slot(slot) => (s.slot, s.page) = (slot, 0),
         Action::Open(i) => {
             s.merc = i;
             s.screen = Screen::Gear;
@@ -256,7 +303,7 @@ fn act(s: &mut Session, action: Action) {
         }
         Action::LeaveMap => {
             p.leave_map();
-            s.screen = Screen::Maps;
+            (s.screen, s.stats) = (Screen::Maps, false);
         }
         Action::StartWave => {
             if p.start_wave() {
@@ -272,7 +319,7 @@ fn act(s: &mut Session, action: Action) {
         }
         Action::LeaveThen(screen) => {
             p.leave_map();
-            (s.screen, s.page) = (screen, 0);
+            (s.screen, s.page, s.stats) = (screen, 0, false);
         }
         Action::Mute => p.muted = !p.muted,
         Action::Auto => {
@@ -321,6 +368,11 @@ fn act(s: &mut Session, action: Action) {
             }
         }
         Action::Unsocket(slot, support) => p.unsocket(merc, slot, support),
+        Action::Swap(gem, slot, support) => {
+            if !p.socket(merc, slot, Some(support), gem) {
+                s.message = "That gem belongs to another Warden.".into();
+            }
+        }
         Action::TakeNode => {
             if let Some(node) = s.node {
                 p.take_passive(merc, node);
@@ -374,6 +426,20 @@ fn keys(mut s: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>) {
     use KeyCode::*;
     if keys.just_pressed(KeyM) {
         act(&mut s, Action::Mute);
+    }
+    if s.screen == Screen::Title && keys.just_pressed(Enter) {
+        act(&mut s, Action::Play);
+    }
+    if s.screen == Screen::Battle && (keys.just_pressed(Tab) || (s.stats && keys.just_pressed(Escape))) {
+        act(&mut s, Action::Stats);
+    }
+    if keys.just_pressed(Escape) && !matches!(s.screen, Screen::Title | Screen::Battle) {
+        let back = match s.screen {
+            Screen::Wiki(_) if s.from_title => Screen::Title,
+            _ if s.profile.run.is_some() => Screen::Battle,
+            _ => Screen::Maps,
+        };
+        act(&mut s, Action::Go(back));
     }
     if s.screen != Screen::Battle {
         return;
@@ -436,7 +502,8 @@ fn pointer(
     let (camera, transform) = *camera;
     let Ok(at) = camera.viewport_to_world_2d(transform, screen) else { return };
     match s.screen {
-        Screen::Battle => {
+        // The overlay hides the map, so taps must not reach it.
+        Screen::Battle if !s.stats => {
             let Some(layout) = s.profile.run.as_ref().map(|g| g.layout) else { return };
             if let Some(spot) = LAYOUTS[layout].spots.iter().position(|p| world(*p).distance(at) <= 0.7 * M) {
                 place(&mut s, spot);
@@ -522,6 +589,34 @@ fn advance(mut commands: Commands, time: Res<Time>, mut s: ResMut<Session>, mut 
             s.pending = 0.;
             if !save::write(&s.profile.save()) {
                 s.message = "Could not save the game.".into();
+            }
+        }
+    }
+}
+
+/// Menus are laid out for 1200x800; smaller and larger windows scale them.
+fn fit_ui(window: Single<&Window>, mut scale: ResMut<UiScale>) {
+    let fit = (window.width() / 1200.).min(window.height() / 800.).clamp(0.6, 1.5);
+    if (scale.0 - fit).abs() > 0.01 {
+        scale.0 = fit;
+    }
+}
+
+/// Rings the free spots, and previews the chosen Warden's reach under the pointer.
+fn draw_spots(s: Res<Session>, window: Single<&Window>, camera: Single<(&Camera, &GlobalTransform)>, mut gizmos: Gizmos) {
+    let Some(game) = s.profile.run.as_ref().filter(|g| s.screen == Screen::Battle && g.phase == Phase::Build) else { return };
+    let Some(m) = s.profile.roster.get(s.merc) else { return };
+    let (camera, transform) = *camera;
+    let pointer = window.cursor_position().and_then(|p| camera.viewport_to_world_2d(transform, p).ok());
+    for (i, &spot) in LAYOUTS[game.layout].spots.iter().enumerate() {
+        if game.wardens.iter().any(|w| w.spot == i) {
+            continue;
+        }
+        let at = world(spot);
+        gizmos.circle_2d(at, 0.5 * M, color(m.class).with_alpha(0.7));
+        if pointer.is_some_and(|p| p.distance(at) <= 0.7 * M) {
+            for a in &m.fighter().attacks {
+                gizmos.circle_2d(at, a.range * M, color(m.class));
             }
         }
     }
