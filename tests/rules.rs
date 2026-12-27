@@ -799,3 +799,58 @@ fn a_commander_rank_bought_before_the_tree_stays_open() {
     assert!(p.buy_commander(2));
     assert!(!p.buy_commander(4), "an unbought node still needs the one above");
 }
+
+#[test]
+fn each_map_marks_two_different_spots_with_different_terrain() {
+    let mut seen = Vec::new();
+    for seed in 1..60 {
+        let mut p = Profile::new(seed);
+        p.start_map(None);
+        let t = p.run.unwrap().terrains;
+        assert_eq!(t.len(), 2);
+        assert!(t[0].0 != t[1].0 && t[0].1 != t[1].1 && t.iter().all(|&(s, _)| s < 10), "{t:?}");
+        seen.extend(t.iter().map(|&(_, kind)| kind));
+    }
+    assert!(Terrain::ALL.iter().all(|k| seen.contains(k)));
+}
+
+/// What the first Warden attacks with on spot 4 (marked `terrain`) and after moving to plain spot 5.
+fn on_and_off(terrain: Terrain, skill: usize) -> (Attack, Attack) {
+    let mut p = Profile::new(3);
+    p.roster[0].slots[0].skill = Some(Gem::new(GemKind::Skill(skill)));
+    p.roster[0].slots[0].supports.fill(None);
+    p.start_map(None);
+    p.run.as_mut().unwrap().terrains = vec![(4, terrain)];
+    let held = |p: &Profile| p.run.as_ref().unwrap().wardens[0].fighter.attacks[0].clone();
+    assert!(p.place(0, 4));
+    let on = held(&p);
+    assert!(p.place(0, 5));
+    let off = held(&p);
+    assert!(p.place(0, 4));
+    p.start_wave();
+    assert_eq!(held(&p).range, on.range, "kept when the wave rebuilds the Warden");
+    (on, off)
+}
+
+#[test]
+fn terrain_gives_and_takes_only_while_the_warden_stands_on_it() {
+    let (on, off) = on_and_off(Terrain::Watchtower, 0);
+    assert!(on.range > off.range && on.rate < off.rate);
+    let (on, off) = on_and_off(Terrain::Crypt, 0);
+    assert!(on.chains.explode > off.chains.explode && on.range < off.range);
+    let (on, off) = on_and_off(Terrain::Shrine, 0);
+    assert!(on.damage < off.damage);
+    let (on, off) = on_and_off(Terrain::Shrine, 11); // War Banner
+    assert!(on.damage > off.damage, "the aura grows");
+}
+
+#[test]
+fn terrain_survives_a_reload_and_older_saves_have_none() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    let marked = p.run.as_ref().unwrap().terrains.clone();
+    assert_eq!(Profile::load(&p.save()).unwrap().run.unwrap().terrains, marked);
+    let mut save: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
+    save["run"].as_object_mut().unwrap().remove("terrains");
+    assert!(Profile::load(&save.to_string()).unwrap().run.unwrap().terrains.is_empty());
+}

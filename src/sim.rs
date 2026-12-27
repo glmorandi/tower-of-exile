@@ -258,6 +258,9 @@ pub struct Game {
     pub leaked: u32,
     #[serde(default)]
     pub stats: Vec<Stat>,
+    /// The spots of this run that have special terrain.
+    #[serde(default)]
+    pub terrains: Vec<(usize, Terrain)>,
     seed: u64,
 }
 
@@ -322,7 +325,7 @@ impl Game {
             tier, mods, gold: 200, lives: 100, wave: 0, phase: Phase::Build,
             wardens: Vec::new(), enemies: Vec::new(), kills: 0, elite_kills: 0,
             effects: Vec::new(), zones: Vec::new(), minions: Vec::new(), blasts: Vec::new(), to_spawn: 0, spawn_in: 0., elite_next: false,
-            spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false,
+            terrains: Vec::new(), spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false,
         }
     }
 
@@ -347,6 +350,20 @@ impl Game {
         LAYOUTS[self.layout].spots[spot]
     }
 
+    pub fn terrain(&self, spot: usize) -> Option<Terrain> {
+        self.terrains.iter().find(|t| t.0 == spot).map(|t| t.1)
+    }
+
+    /// Marks two spots with two different terrains, rolled apart from the combat seed.
+    pub fn mark_terrains(&mut self) {
+        let mut seed = (self.seed ^ 0x9E37_79B9_7F4A_7C15) | 1;
+        let mut pick = |n: usize| ((roll(&mut seed) * n as f32) as usize).min(n - 1);
+        let spots = LAYOUTS[self.layout].spots.len();
+        let (spot, kind) = (pick(spots), pick(3));
+        let other = ((spot + 1 + pick(spots - 1)) % spots, (kind + 1 + pick(2)) % 3);
+        self.terrains = vec![(spot, Terrain::ALL[kind]), (other.0, Terrain::ALL[other.1])];
+    }
+
     fn life(&self) -> f32 {
         let tier = if self.kind == MapKind::Endless { ENDLESS_TIER } else { self.tier };
         let pinnacle = if matches!(self.kind, MapKind::Pinnacle(_)) { 1.1 } else { 1. };
@@ -369,7 +386,8 @@ impl Game {
             return false;
         }
         if let Some(w) = self.wardens.iter_mut().find(|w| w.fighter.id == fighter.id) {
-            w.spot = spot;
+            // The build depends on the spot's terrain.
+            (w.spot, w.fighter) = (spot, fighter);
             return true;
         }
         if self.gold < COST || self.wardens.len() >= self.cap {
