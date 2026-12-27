@@ -274,7 +274,12 @@ impl Merc {
 
     /// Applies every bonus and returns what the Warden does in combat.
     pub fn fighter(&self) -> Fighter {
-        let mut shared: Vec<Mod> = Vec::new();
+        self.fighter_on(None)
+    }
+
+    /// The build as it fights from a spot with this terrain.
+    pub fn fighter_on(&self, terrain: Option<Terrain>) -> Fighter {
+        let mut shared: Vec<Mod> = terrain.map_or(Vec::new(), |t| t.mods().to_vec());
         for &t in &self.traits {
             shared.extend_from_slice(TRAITS[t].mods);
         }
@@ -806,12 +811,14 @@ impl Profile {
         game.cap += self.rank(0) as usize;
         game.gold += 50 * self.rank(1);
         game.lives += 20 * self.rank(2);
+        game.mark_terrains();
         self.run = Some(game);
         self.tally = Tally { coin_before: self.coin, ..Tally::default() };
     }
 
     pub fn place(&mut self, merc: usize, spot: usize) -> bool {
-        let fighter = self.roster[merc].fighter();
+        let terrain = self.run.as_ref().and_then(|g| g.terrain(spot));
+        let fighter = self.roster[merc].fighter_on(terrain);
         self.run.as_mut().is_some_and(|g| g.place(fighter, spot))
     }
 
@@ -824,9 +831,10 @@ impl Profile {
     /// Refreshes placed Wardens with their latest build, then starts the wave.
     pub fn start_wave(&mut self) -> bool {
         let Some(game) = self.run.as_mut() else { return false };
+        let terrains = game.terrains.clone();
         for w in &mut game.wardens {
             if let Some(m) = self.roster.iter().find(|m| m.id == w.fighter.id) {
-                w.fighter = m.fighter();
+                w.fighter = m.fighter_on(terrains.iter().find(|t| t.0 == w.spot).map(|t| t.1));
             }
         }
         game.start_wave()

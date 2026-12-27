@@ -443,6 +443,39 @@ pub const COMMANDER: [(&str, &str, u8); 9] = [
     ("Drillmaster", "+10% experience", 5),
 ];
 
+/// A special build spot: what a Warden gains there and what it gives up.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Terrain {
+    Watchtower,
+    Shrine,
+    Crypt,
+}
+
+impl Terrain {
+    pub const ALL: [Terrain; 3] = [Terrain::Watchtower, Terrain::Shrine, Terrain::Crypt];
+
+    pub fn name(self) -> &'static str {
+        ["Watchtower", "Shrine", "Crypt"][self as usize]
+    }
+
+    /// Gain and loss on a line each: spots are barely a metre apart.
+    pub fn effect(self) -> &'static str {
+        match self {
+            Terrain::Watchtower => "+1m range\n-25% speed",
+            Terrain::Shrine => "+50% aura\n-25% damage",
+            Terrain::Crypt => "15% explode\n-0.75m range",
+        }
+    }
+
+    pub fn mods(self) -> &'static [Mod] {
+        match self {
+            Terrain::Watchtower => &[Mod::Range(1.), Mod::Speed(-0.25)],
+            Terrain::Shrine => &[Mod::AuraEffect(0.5), Mod::Damage(-0.25)],
+            Terrain::Crypt => &[Mod::Explode(0.15), Mod::Range(-0.75)],
+        }
+    }
+}
+
 pub struct Layout {
     pub name: &'static str,
     pub path: &'static [(f32, f32)],
