@@ -62,7 +62,7 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
         }
         let column = Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() };
         // Where the card would push or cover what it explains, it floats above the screen.
-        let floating = matches!(s.screen, Screen::Battle | Screen::Gear | Screen::Gems | Screen::Tree | Screen::Spec);
+        let floating = matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree | Screen::Spec);
         root.spawn(column.clone()).with_children(|top| {
             header(top, &s, &art);
             if !floating {
