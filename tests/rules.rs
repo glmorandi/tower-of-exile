@@ -1,0 +1,734 @@
+use tower_of_exile::data::*;
+use tower_of_exile::meta::*;
+use tower_of_exile::sim::*;
+
+const DT: f32 = 1. / 60.;
+const PLAN: [usize; 5] = [4, 5, 7, 2, 8];
+
+fn fighter(skill: usize) -> Fighter {
+    let mut p = Profile::new(7);
+    p.roster[0].slots[0].skill = Some(Gem::new(GemKind::Skill(skill)));
+    p.roster[0].fighter()
+}
+
+/// Plays the run to its end with everyone affordable on the field.
+fn spend_points(p: &mut Profile) {
+    for m in 0..p.roster.len() {
+        let class = p.roster[m].class;
+        if p.roster[m].spec.is_none()
+            && let Some(s) = SPECS.iter().position(|s| s.class == class) {
+                p.choose_spec(m, s);
+            }
+        while p.take_spec_node(m) {}
+        while let Some(n) = (0..NODES).find(|&n| p.roster[m].can_take(n)) {
+            p.take_passive(m, n);
+        }
+    }
+}
+
+fn play(p: &mut Profile) -> Phase {
+    loop {
+        spend_points(p);
+        for (merc, spot) in PLAN.iter().enumerate().take(p.roster.len()) {
+            let id = p.roster[merc].id;
+            if !p.run.as_ref().unwrap().wardens.iter().any(|w| w.fighter.id == id) {
+                p.place(merc, *spot);
+            }
+        }
+        assert!(p.start_wave());
+        for _ in 0..60 * 900 {
+            p.step(DT);
+            if p.run.as_ref().unwrap().phase != Phase::Wave {
+                break;
+            }
+        }
+        match p.run.as_ref().unwrap().phase {
+            Phase::Build => {}
+            Phase::Wave => panic!("wave never ended"),
+            done => return done,
+        }
+    }
+}
+
+#[test]
+fn placement_costs_gold_once_and_is_locked_during_a_wave() {
+    let mut g = Game::new(1, vec![], 1);
+    assert!(g.place(fighter(0), 0));
+    assert!(g.place(fighter(0), 1), "moving is free");
+    assert_eq!(g.gold, 100);
+    g.start_wave();
+    assert!(!g.place(fighter(0), 2));
+}
+
+#[test]
+fn a_leak_costs_1_life_an_elite_10() {
+    let mut g = Game::new(1, vec![], 1);
+    g.phase = Phase::Wave;
+    g.spawn(path_length(0) - 0.001, 5., false);
+    g.spawn(path_length(0) - 0.001, 5., true);
+    g.step(DT);
+    assert_eq!(g.lives, 89);
+}
+
+fn survivors(explode: f32) -> usize {
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(10);
+    f.attacks[0].chains.explode = explode;
+    g.place(f, 0);
+    g.phase = Phase::Build;
+    g.start_wave();
+    // Drain the spawner so only the hand-placed pack is on the path.
+    let (x, _) = g.spot(0);
+    let start = x;
+    g.spawn(start, 5., false).hp = 1.;
+    for i in 1..=8 {
+        g.spawn(start + i as f32 * 1.2, 5., false).hp = 0.9;
+    }
+    for _ in 0..60 {
+        g.step(DT);
+    }
+    g.enemies.iter().filter(|e| e.distance >= start).count()
+}
+
+#[test]
+fn explosions_chain_through_a_damaged_pack() {
+    assert!(survivors(0.) >= 6);
+    assert_eq!(survivors(0.2), 0);
+}
+
+#[test]
+fn a_support_only_works_on_skills_it_fits_and_when_its_socket_is_open() {
+    let mut p = Profile::new(3);
+    let base = p.roster[0].fighter().attacks[0].damage;
+    p.roster[0].slots[0].supports[0] = Some(Gem::new(GemKind::Support(13))); // Wildfire on physical Volley
+    assert_eq!(p.roster[0].fighter().attacks[0].damage, base);
+    p.roster[0].slots[0].supports[0] = Some(Gem::new(GemKind::Support(0)));
+    assert!(p.roster[0].fighter().attacks[0].damage > base);
+    assert_eq!(p.roster[0].open_supports(0), 1, "level 1 opens one socket");
+}
+
+#[test]
+fn passives_must_connect_to_the_class_start() {
+    let mut p = Profile::new(3);
+    p.roster[0].level = 3;
+    let start = class_start(p.roster[0].class);
+    assert!(!p.take_passive(0, start - SPOKES));
+    assert!(p.take_passive(0, start));
+    assert!(p.take_passive(0, start - SPOKES));
+}
+
+#[test]
+fn equipping_respects_class_and_level() {
+    let mut p = Profile::new(3);
+    let item = |class, level| Item { slot: Slot::Weapon, class: Some(class), rarity: Rarity::Magic, level, affixes: vec![Affix::Damage(0.5)], unique: None, crafted: None, base: None };
+    p.stash = vec![item(Class::Iron, 1), item(Class::Archer, 9), item(Class::Archer, 1)];
+    assert!(!p.equip(0, 0));
+    assert!(!p.equip(0, 1));
+    assert!(p.equip(0, 2));
+    assert_eq!(p.stash.len(), 2);
+}
+
+#[test]
+fn a_map_is_consumed_and_abandoning_costs_a_tenth_of_level_progress() {
+    let mut p = Profile::new(3);
+    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal }];
+    assert!(p.start_map(Some(0)));
+    assert!(p.maps.is_empty());
+    p.place(0, 4);
+    p.start_wave();
+    p.roster[0].xp = 100;
+    p.leave_map();
+    assert_eq!((p.roster[0].xp, p.roster[0].level), (90, 1));
+}
+
+#[test]
+fn a_save_taken_mid_wave_resumes_before_that_wave() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    p.start_wave();
+    for _ in 0..30 {
+        p.step(DT);
+    }
+    let loaded = Profile::load(&p.save()).unwrap();
+    let g = loaded.run.unwrap();
+    assert_eq!((g.wave, g.phase, g.enemies.len(), g.wardens.len()), (0, Phase::Build, 0, 1));
+}
+
+#[test]
+fn a_new_player_can_win_the_free_map() {
+    for seed in [1, 2, 3] {
+        let mut p = Profile::new(seed);
+        p.start_map(None);
+        assert_eq!(play(&mut p), Phase::Won, "seed {seed}");
+        assert!(!p.maps.is_empty() && p.coin > 200);
+    }
+}
+
+#[test]
+fn a_new_warband_cannot_skip_to_tier_8() {
+    let mut p = Profile::new(1);
+    p.maps = vec![Map { tier: 8, mods: vec![], kind: MapKind::Normal }];
+    p.start_map(Some(0));
+    assert_eq!(play(&mut p), Phase::Lost);
+}
+
+/// `cargo test --release -- --ignored --nocapture` prints how far a warband gets by replaying.
+#[test]
+#[ignore]
+fn balance_report() {
+    for seed in [1, 2] {
+        let mut p = Profile::new(seed);
+        for run in 1..=80 {
+            for node in 0..9 {
+                while p.buy_commander(node) {}
+            }
+            // Hire the best on offer once the field has room.
+            while p.roster.len() < 5 + p.rank(0) as usize && (0..p.recruits.len()).rev().any(|i| p.hire(i)) {}
+            // Spend everything the simple way before each map.
+            for m in 0..p.roster.len() {
+                for i in (0..p.stash.len()).rev() {
+                    let slot = p.stash[i].slot as usize;
+                    let score = |x: &Item| (x.level + 3) * (1 + x.affixes.len() as u32) + 100 * u32::from(x.unique.is_some());
+                    if p.roster[m].items[slot].as_ref().is_none_or(|old| score(old) < score(&p.stash[i])) {
+                        p.equip(m, i);
+                    }
+                }
+                for s in 0..p.roster[m].slots.len() {
+                    for sup in 0..p.roster[m].open_supports(s) {
+                        if p.roster[m].slots[s].supports[sup].is_none() {
+                            for g in (0..p.gems.len()).rev() {
+                                if p.socket(m, s, Some(sup), g) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // A full stash would stop new drops.
+            p.salvage_below(Rarity::Unique);
+            let best = p.best_tier;
+            let pinnacle = p.maps.iter().position(|m| m.kind != MapKind::Normal && best >= 29);
+            let pick = pinnacle.or_else(|| p.maps.iter().position(|m| m.kind == MapKind::Normal && m.tier <= best + 1));
+            p.start_map(pick);
+            let (tier, kind) = { let g = p.run.as_ref().unwrap(); (g.tier, g.kind) };
+            let result = play(&mut p);
+            let g = p.run.as_ref().unwrap();
+            println!("s{seed} r{run} t{tier} {} {result:?} w{} l{} lv{} boss{} k{} pin{}", if kind == MapKind::Normal { "" } else { "PIN" }, g.wave, g.lives, p.roster.iter().map(|m| m.level).max().unwrap(), g.boss_kills, p.keys, p.pinnacle_wins);
+            p.leave_map();
+        }
+    }
+}
+
+#[test]
+fn tapping_a_placed_warden_benches_and_refunds_them() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    assert!(p.place(0, 4));
+    assert!(!p.bench(1, 4), "someone else's spot");
+    assert!(p.bench(0, 4));
+    assert_eq!(p.run.unwrap().gold, 200);
+}
+
+#[test]
+fn bulk_salvage_keeps_the_chosen_rarity() {
+    let mut p = Profile::new(3);
+    let item = |rarity| Item { slot: Slot::Ring, class: None, rarity, level: 1, affixes: vec![], unique: None, crafted: None, base: None };
+    p.stash = vec![item(Rarity::Normal), item(Rarity::Magic), item(Rarity::Rare)];
+    p.salvage_below(Rarity::Rare);
+    assert_eq!((p.stash.len(), p.stash[0].rarity, p.shards), (1, Rarity::Rare, 2));
+}
+
+/// Distance from a point to the nearest part of a layout's path.
+fn off_path(layout: &Layout, p: (f32, f32)) -> f32 {
+    layout.path.windows(2).map(|s| {
+        let (a, b) = (s[0], s[1]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+        distance(p, (a.0 + dx * t, a.1 + dy * t))
+    }).fold(f32::MAX, f32::min)
+}
+
+#[test]
+fn every_build_spot_is_beside_its_path_and_apart_from_the_others() {
+    for layout in &LAYOUTS {
+        for (i, &spot) in layout.spots.iter().enumerate() {
+            let d = off_path(layout, spot);
+            assert!((0.9..=1.6).contains(&d), "{} spot {} is {d} from the path", layout.name, i + 1);
+            for &other in &layout.spots[i + 1..] {
+                assert!(distance(spot, other) >= 1.1, "{} spot {} overlaps", layout.name, i + 1);
+            }
+        }
+    }
+}
+
+/// Kills the rearmost of two enemies with one chain effect on, and returns the other.
+fn neighbour_after_death(set: impl Fn(&mut Chains), prepare: impl Fn(&mut Enemy), kind: Damage) -> Enemy {
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(10);
+    f.attacks[0].kind = kind;
+    set(&mut f.attacks[0].chains);
+    g.place(f, 0);
+    g.start_wave();
+    let (x, _) = g.spot(0);
+    let victim = g.spawn(x, 100., false);
+    victim.hp = 0.1;
+    prepare(victim);
+    g.spawn(x + 1.3, 100., false); // outside Cleave, inside the chain radius
+    for _ in 0..10 {
+        g.step(DT);
+    }
+    g.enemies.iter().find(|e| e.distance > x + 1.).expect("neighbour alive").clone()
+}
+
+#[test]
+fn each_chain_effect_reaches_the_neighbour() {
+    let e = neighbour_after_death(|c| c.proliferate = true, |v| v.ignite = (5., 3.), Damage::Fire);
+    assert!(e.ignite.1 > 3., "fire spreads with extra time");
+    let e = neighbour_after_death(|c| c.shatter = true, |v| v.frozen = 1., Damage::Cold);
+    assert!(e.hp <= 85., "shatter hurts for 15% of max life");
+    let e = neighbour_after_death(|c| c.shock_jump = true, |_| {}, Damage::Lightning);
+    assert!(e.shock > 0.);
+    let e = neighbour_after_death(|c| c.bleed = true, |_| {}, Damage::Physical);
+    assert!(e.bleed.1 > 0.);
+    let e = neighbour_after_death(|c| c.poison = true, |_| {}, Damage::Poison);
+    assert!(e.poison.1 > 0.);
+    let e = neighbour_after_death(|_| {}, |_| {}, Damage::Physical);
+    assert!(e.hp == 100. && e.bleed.1 <= 0. && e.shock <= 0., "nothing chains by default");
+}
+
+#[test]
+fn identical_auras_do_not_stack() {
+    let damage_with = |banners: usize| {
+        let mut g = Game::new(1, vec![], 1);
+        g.gold = 1000;
+        for i in 0..banners {
+            let mut f = fighter(11);
+            f.id = 100 + i as u32;
+            g.place(f, [0, 4][i]);
+        }
+        let mut cleaver = fighter(10);
+        cleaver.attacks[0].range = 3.;
+        g.place(cleaver, 5);
+        g.start_wave();
+        g.spawn(5., 1000., false);
+        g.step(DT);
+        1000. - g.enemies.iter().find(|e| e.max_hp == 1000.).unwrap().hp
+    };
+    assert!(damage_with(1) > damage_with(0));
+    // Crits can't differ: both runs share the seed and the same number of rolls.
+    assert_eq!(damage_with(2), damage_with(1));
+}
+
+#[test]
+fn uniques_change_the_damage_type_and_cull_spares_bosses() {
+    let mut p = Profile::new(3);
+    p.roster[0].items[2] = Some(Item { slot: Slot::Amulet, class: None, rarity: Rarity::Unique, level: 1, affixes: vec![], unique: Some(0), crafted: None, base: None });
+    let a = p.roster[0].fighter().attacks[0].clone();
+    assert_eq!((a.kind, a.chains.proliferate), (Damage::Fire, true));
+
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(10);
+    f.attacks[0].cull = 0.5;
+    g.place(f, 0);
+    g.start_wave();
+    let (x, _) = g.spot(0);
+    g.spawn(x, 100., false).hp = 40.;
+    g.spawn(x, 100., true).boss = Some(Boss::Jailer);
+    g.enemies[1].hp = 40.;
+    g.step(DT);
+    assert!(g.enemies.iter().any(|e| e.boss.is_some()));
+    assert!(!g.enemies.iter().any(|e| e.boss.is_none() && e.max_hp == 100.));
+}
+
+#[test]
+fn a_boss_arrives_on_the_last_wave_and_weakens_nearby_wardens() {
+    let mut g = Game::new(1, vec![], 1);
+    g.wave = WAVES - 1;
+    g.place(fighter(0), 0);
+    g.start_wave();
+    for _ in 0..60 * 22 {
+        g.step(DT);
+    }
+    assert!(g.enemies.iter().any(|e| e.boss.is_some()));
+    let at = g.enemies.iter().find(|e| e.boss.is_some()).map(|e| (e.x, e.y)).unwrap();
+    assert!(at.0 > 0.);
+    let mut hit = false;
+    for _ in 0..60 * 20 {
+        g.step(DT);
+        hit |= g.wardens[0].debuffed();
+    }
+    assert!(hit, "the boss never debuffed a Warden on its way past");
+}
+
+#[test]
+fn the_endless_map_costs_a_key_and_no_experience() {
+    let mut p = Profile::new(3);
+    assert!(!p.start_endless());
+    p.keys = 1;
+    p.roster[0].xp = 100;
+    assert!(p.start_endless());
+    assert_eq!(p.keys, 0);
+    assert_eq!(p.run.as_ref().unwrap().total_waves(), None);
+    p.place(0, 4);
+    p.start_wave();
+    p.leave_map();
+    assert_eq!((p.roster[0].xp, p.coin, p.best_wave), (100, 200, 0));
+}
+
+#[test]
+fn winning_a_pinnacle_map_gives_its_own_unique() {
+    let mut p = Profile::new(3);
+    p.maps = vec![Map { tier: 30, mods: vec![], kind: MapKind::Pinnacle(1) }];
+    p.start_map(Some(0));
+    let g = p.run.as_mut().unwrap();
+    // One absurdly strong Warden stands in for a finished build.
+    let mut f = fighter(10);
+    (f.attacks[0].damage, f.attacks[0].range, f.attacks[0].rate) = (1e12, 100., 60.);
+    g.place(f, 0);
+    g.wave = WAVES - 1;
+    g.start_wave();
+    for _ in 0..60 * 60 {
+        if p.step(DT).is_some() {
+            break;
+        }
+    }
+    assert_eq!(p.run.as_ref().unwrap().phase, Phase::Won);
+    assert!(p.stash.iter().any(|i| i.unique == Some(PINNACLE_UNIQUES + 1)));
+    assert_eq!((p.pinnacle_wins, p.best_tier), (1, 0));
+}
+
+#[test]
+fn a_second_path_opens_at_level_20_and_shares_passive_points() {
+    let mut p = Profile::new(3);
+    let spec = SPECS.iter().position(|s| s.class == Class::Archer).unwrap();
+    assert!(!p.choose_spec(0, spec));
+    p.roster[0].level = 20;
+    assert!(!p.choose_spec(0, spec + 3), "another class's path");
+    assert!(p.choose_spec(0, spec));
+    let points = p.roster[0].points();
+    assert!(p.take_spec_node(0));
+    assert_eq!(p.roster[0].points(), points - 1);
+    assert_eq!(p.roster[0].fighter().attacks.len(), 2);
+}
+
+#[test]
+fn crafting_spends_materials_and_replaces_the_earlier_bonus() {
+    let mut p = Profile::new(3);
+    p.stash = vec![Item { slot: Slot::Armour, class: None, rarity: Rarity::Normal, level: 1, affixes: vec![], unique: None, crafted: None, base: None }];
+    assert!(!p.craft(0, 0), "nothing to pay with");
+    (p.shards, p.components) = (100, [10; 5]);
+    assert!(p.craft(0, 0));
+    assert!(p.craft(0, 1));
+    assert!(matches!(p.stash[0].crafted, Some(Affix::Damage(_))));
+    assert_eq!((p.shards, p.components[0], p.components[1]), (87, 7, 7));
+    assert!(!p.craft(0, 7), "recipe not learnt");
+    p.orbs = [0, 1, 1];
+    assert!(!p.use_orb(0, 1), "augment needs a magic item");
+    assert!(p.use_orb(0, 2));
+    assert_eq!((p.stash[0].rarity, p.stash[0].affixes.len(), p.orbs[2]), (Rarity::Magic, 2, 0));
+    assert!(p.use_orb(0, 1));
+    assert_eq!(p.stash[0].affixes.len(), 3);
+}
+
+#[test]
+fn commander_points_buy_a_sixth_post_and_more_lives() {
+    let mut p = Profile::new(3);
+    assert!(!p.buy_commander(0));
+    p.best_tier = 6;
+    assert!(p.buy_commander(0));
+    assert!(p.buy_commander(2));
+    assert_eq!(p.commander_points(), 0);
+    p.start_map(None);
+    let g = p.run.unwrap();
+    assert_eq!((g.cap, g.lives), (6, 120));
+}
+
+#[test]
+fn a_class_gem_stays_with_its_mercenary() {
+    let mut p = Profile::new(3);
+    let mine = p.roster[0].slots[0].skill.unwrap();
+    p.unsocket(0, 0, None);
+    let i = p.gems.iter().position(|g| g.owner == mine.owner).unwrap();
+    p.roster[1].slots[0].skill = None;
+    assert!(!p.socket(1, 0, None, i));
+    let others = p.gems.len() - 1;
+    assert!(p.dismiss(0));
+    assert_eq!(p.gems.len(), others);
+}
+
+#[test]
+fn a_save_from_the_smaller_tree_gets_its_points_back() {
+    let mut p = Profile::new(3);
+    p.roster[0].passives = vec![64];
+    p.version = 1;
+    let loaded = Profile::load(&p.save()).unwrap();
+    assert!(loaded.roster[0].passives.is_empty());
+}
+
+#[test]
+fn a_pinnacle_boss_that_gets_through_ends_the_attempt() {
+    let lives_after = |kind| {
+        let mut g = Game::new(1, vec![], 1);
+        g.kind = kind;
+        g.wave = WAVES - 1;
+        g.start_wave();
+        g.spawn(path_length(0) - 0.001, 1e9, true).boss = Some(Boss::Jailer);
+        g.step(DT);
+        (g.lives, g.phase)
+    };
+    assert_eq!(lives_after(MapKind::Pinnacle(0)), (0, Phase::Lost));
+    assert_eq!(lives_after(MapKind::Normal).0, 75);
+}
+
+fn support(name: &str) -> usize {
+    SUPPORTS.iter().position(|s| s.name == name).unwrap()
+}
+
+#[test]
+fn a_support_goes_where_it_fits_and_follows_converted_damage() {
+    let mut p = Profile::new(3);
+    let m = &mut p.roster[0];
+    m.slots[0].supports.fill(None);
+    if m.slots.len() < 2 {
+        let spare = m.slots[0].clone();
+        m.slots.push(spare);
+    }
+    m.slots[1].supports.fill(None);
+    m.slots[1].skill = Some(Gem::new(GemKind::Skill(1))); // a poison skill
+    let toxin = SUPPORTS.iter().position(|s| s.fits == Fits::Type(Damage::Poison)).unwrap();
+    assert_eq!(SKILLS[1].kind, Damage::Poison);
+    assert_eq!(m.free_socket(GemKind::Support(toxin)).map(|s| s.0), Some(1));
+
+    let fire = SUPPORTS.iter().position(|s| s.fits == Fits::Type(Damage::Fire)).unwrap();
+    assert!(!m.fits(fire, 0));
+    m.items[2] = Some(Item { slot: Slot::Amulet, class: None, rarity: Rarity::Unique, level: 1, affixes: vec![], unique: Some(0), crafted: None, base: None });
+    assert!(m.fits(fire, 0), "Emberheart makes arrows burn");
+}
+
+#[test]
+fn area_widens_bursts_and_pierce_adds_jumps() {
+    let mut p = Profile::new(3);
+    let m = &mut p.roster[0];
+    for (skill, support_name) in [(10, "Widen"), (7, "Pierce")] {
+        m.slots[0].skill = Some(Gem::new(GemKind::Skill(skill)));
+        m.slots[0].supports.fill(None);
+        let before = m.fighter().attacks[0].clone();
+        m.slots[0].supports[0] = Some(Gem::new(GemKind::Support(support(support_name))));
+        let after = m.fighter().attacks[0].clone();
+        assert!(after.range > before.range || after.shape != before.shape, "{support_name} did nothing");
+    }
+}
+
+#[test]
+fn leaving_after_reloading_during_the_first_wave_still_costs() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    p.start_wave();
+    let mut loaded = Profile::load(&p.save()).unwrap();
+    loaded.leave_map();
+    assert_eq!(loaded.coin, 180);
+}
+
+#[test]
+fn every_class_has_a_start_nine_notables_three_paths_and_a_skill() {
+    for class in Class::ALL {
+        assert_eq!((0..NODES).filter(|&n| notable(n).is_some_and(|i| NOTABLES[i].1 == class)).count(), 9, "{}", class.name());
+        assert_eq!(SPECS.iter().filter(|s| s.class == class).count(), 3, "{}", class.name());
+        assert!(notable(class_start(class)).is_none() && DROPPABLE.contains(&class.starting_skill()));
+    }
+}
+
+/// A warband of one, mid-wave with nothing left to spawn but what the test places.
+fn lone(skill: usize) -> (Game, f32) {
+    let mut g = Game::new(1, vec![], 1);
+    g.place(fighter(skill), 0);
+    g.start_wave();
+    let x = g.spot(0).0;
+    (g, x)
+}
+
+#[test]
+fn minions_are_capped_and_hurt_what_they_meet() {
+    let (mut g, x) = lone(24);
+    g.spawn(x, 1e6, false);
+    for _ in 0..60 * 4 {
+        g.step(DT);
+    }
+    assert!((1..=4).contains(&g.minions.len()), "{} skeletons", g.minions.len());
+    assert!(g.enemies.iter().any(|e| e.max_hp == 1e6 && e.hp < 1e6));
+}
+
+#[test]
+fn ground_keeps_hurting_newcomers_then_fades() {
+    let (mut g, x) = lone(25);
+    g.spawn(x, 1e6, false);
+    g.step(DT);
+    assert_eq!(g.zones.len(), 1);
+    // The Warden goes quiet; the caltrops stay.
+    g.wardens[0].stun = 100.;
+    let at = g.enemies.iter().find(|e| e.max_hp == 1e6).unwrap().distance;
+    g.spawn(at - 0.8, 2e6, false);
+    for _ in 0..62 {
+        g.step(DT);
+    }
+    assert!(g.enemies.iter().any(|e| e.max_hp == 2e6 && e.hp < 2e6));
+    for _ in 0..60 * 5 {
+        g.step(DT);
+    }
+    assert!(g.zones.is_empty());
+}
+
+#[test]
+fn knockback_pushes_back_once_per_brace_and_never_a_boss() {
+    let travelled = |boss: bool| {
+        let (mut g, x) = lone(26);
+        g.spawn(x, 1e6, false);
+        if boss {
+            g.enemies.iter_mut().for_each(|e| e.boss = Some(Boss::Jailer));
+        }
+        for _ in 0..60 {
+            g.step(DT);
+        }
+        g.enemies.iter().find(|e| e.max_hp == 1e6).unwrap().distance - x
+    };
+    let free = 1.5; // a second of walking
+    assert!((travelled(false) - (free - 0.35)).abs() < 0.1, "one push of 0.35 m: {}", travelled(false));
+    assert!(travelled(true) > travelled(false) - 0.35);
+}
+
+#[test]
+fn loot_lies_on_the_ground_until_the_wave_is_over() {
+    let mut p = Profile::new(5);
+    p.start_map(None);
+    p.place(0, 4);
+    p.place(2, 5);
+    p.start_wave();
+    let (before, mut fell) = (p.stash.len(), 0);
+    while p.step(DT).is_none() {
+        fell += p.drops.len();
+        assert_eq!(p.stash.len(), before, "nothing is stowed mid-wave");
+        // The fifth-wave elite is not needed: one is planted to guarantee a drop.
+        if fell == 0 && p.run.as_ref().unwrap().enemies.len() == 1 {
+            p.run.as_mut().unwrap().spawn(8., 1., true);
+        }
+    }
+    assert!(fell > 0 && p.pending.is_empty());
+    assert!(p.stash.len() > before || !p.gems.is_empty() || p.components.iter().sum::<u32>() > 0);
+}
+
+#[test]
+fn leaving_a_map_leaves_the_loot_behind() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.pending.push(Loot::Component(0));
+    p.leave_map();
+    assert!(p.pending.is_empty());
+    assert_eq!(p.components[0], 0);
+}
+
+#[test]
+fn an_older_save_gains_the_later_classes_once() {
+    let mut p = Profile::new(3);
+    p.roster.truncate(3);
+    p.version = 2;
+    let loaded = Profile::load(&p.save()).unwrap();
+    assert_eq!(loaded.roster.len(), 6);
+    assert_eq!(Profile::load(&loaded.save()).unwrap().roster.len(), 6);
+}
+
+#[test]
+fn an_item_is_named_for_its_bonuses_and_its_base_adds_one() {
+    let mut item = Item { slot: Slot::Ring, class: None, rarity: Rarity::Magic, level: 1, affixes: vec![Affix::Damage(0.2), Affix::Speed(0.1)], unique: None, crafted: None, base: Some(9) };
+    assert_eq!(item.name(), "Cruel Signet of Haste");
+    assert_eq!(item.modifiers().count(), 3);
+    item.base = None;
+    assert_eq!((item.name().as_str(), item.modifiers().count()), ("Cruel Ring of Haste", 2));
+}
+
+#[test]
+fn knockback_can_never_pin_an_enemy_in_place() {
+    let (mut g, x) = lone(26);
+    g.wardens[0].fighter.attacks[0].knockback = 2.;
+    g.wardens[0].fighter.attacks[0].slow = 0.75;
+    g.spawn(x - 1., 1e12, false);
+    for _ in 0..60 * 60 {
+        g.step(DT);
+    }
+    assert!(!g.enemies.iter().any(|e| e.max_hp == 1e12), "it walks out the far end");
+}
+
+#[test]
+fn every_path_node_and_minion_support_changes_what_its_warden_does() {
+    let mut p = Profile::new(3);
+    for (i, spec) in SPECS.iter().enumerate().filter(|(_, s)| !matches!(SKILLS[s.skill].shape, Shape::Aura(_) | Shape::Curse(_))) {
+        let m = p.roster.iter_mut().find(|m| m.class == spec.class).unwrap();
+        (m.level, m.spec) = (20, Some(i));
+        let mut before = String::new();
+        for taken in 0..=5 {
+            m.spec_taken = taken;
+            let own = m.fighter().attacks.pop().unwrap();
+            let now = serde_json::to_string(&own).unwrap();
+            // Aura nodes pay off through gems, not the path's own skill.
+            let aura = taken > 0 && matches!(spec.nodes[taken - 1], [Mod::AuraEffect(_)]);
+            assert!(aura || now != before, "{} node {taken} does nothing", spec.name);
+            before = now;
+        }
+    }
+}
+
+#[test]
+fn legion_raises_more_minions_and_haste_makes_them_swing_faster() {
+    let damage = |set: fn(&mut Attack)| {
+        let (mut g, x) = lone(24);
+        set(&mut g.wardens[0].fighter.attacks[0]);
+        g.spawn(x, 1e6, false);
+        for _ in 0..90 {
+            g.step(DT);
+        }
+        1e6 - g.enemies.iter().find(|e| e.max_hp == 1e6).unwrap().hp
+    };
+    let plain = damage(|_| {});
+    assert!(damage(|a| a.projectiles += 2) > plain);
+    assert!(damage(|a| a.rate *= 1.4) > plain);
+}
+
+#[test]
+fn constant_cold_can_never_freeze_an_enemy_for_ever() {
+    let (mut g, x) = lone(6);
+    g.wardens[0].fighter.attacks[0].rate = 60.;
+    g.wardens[0].fighter.attacks[0].range = 100.;
+    g.spawn(x, 1e12, false);
+    for _ in 0..60 * 60 {
+        g.step(DT);
+    }
+    assert!(!g.enemies.iter().any(|e| e.max_hp == 1e12), "it walks out the far end");
+}
+
+#[test]
+fn the_results_tally_covers_one_map_and_resets_with_the_next() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.pending.push(Loot::Item(Item { slot: Slot::Ring, class: None, rarity: Rarity::Rare, level: 1, affixes: vec![], unique: None, crafted: None, base: None }));
+    p.place(0, 4);
+    p.start_wave();
+    while p.step(DT).is_none() {}
+    assert!(p.tally.items.iter().any(|i| i.rarity == Rarity::Rare));
+    assert!(p.tally.kills > 0);
+    assert_eq!(p.tally.coin_before, 200);
+    p.leave_map();
+    p.start_map(None);
+    assert_eq!((p.tally.items.len(), p.tally.kills), (0, 0));
+}
+
+#[test]
+fn the_next_wave_preview_warns_of_elites_and_the_boss() {
+    let mut g = Game::new(1, vec![], 1);
+    assert_eq!(g.next_wave(), "60 monsters");
+    g.wave = 4;
+    assert!(g.next_wave().ends_with("elite"));
+    g.wave = WAVES - 1;
+    assert!(g.next_wave().contains("BOSS"));
+}
