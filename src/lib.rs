@@ -198,12 +198,10 @@ pub(crate) fn node_position(node: usize) -> Vec2 {
 
 pub(crate) fn color(class: Class) -> Color {
     match class {
-        Class::Archer => Color::srgb(0.4, 0.8, 0.4),
-        Class::Pyromancer => Color::srgb(1., 0.45, 0.2),
-        Class::Iron => Color::srgb(0.6, 0.67, 0.73),
-        Class::Grave => Color::srgb(0.72, 0.5, 0.95),
-        Class::Trapper => Color::srgb(0.85, 0.66, 0.35),
-        Class::Storm => Color::srgb(0.4, 0.65, 1.),
+        Class::Ranger => Color::srgb(0.4, 0.8, 0.4),
+        Class::Mage => Color::srgb(1., 0.45, 0.2),
+        Class::Warrior => Color::srgb(0.6, 0.67, 0.73),
+        Class::Templar => Color::srgb(0.4, 0.65, 1.),
     }
 }
 

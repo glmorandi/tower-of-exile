@@ -121,7 +121,7 @@ fn passives_must_connect_to_the_class_start() {
 fn equipping_respects_class_and_level() {
     let mut p = Profile::new(3);
     let item = |class, level| Item { slot: Slot::Weapon, class: Some(class), rarity: Rarity::Magic, level, affixes: vec![Affix::Damage(0.5)], unique: None, crafted: None, base: None };
-    p.stash = vec![item(Class::Iron, 1), item(Class::Archer, 9), item(Class::Archer, 1)];
+    p.stash = vec![item(Class::Warrior, 1), item(Class::Ranger, 9), item(Class::Ranger, 1)];
     assert!(!p.equip(0, 0));
     assert!(!p.equip(0, 1));
     assert!(p.equip(0, 2));
@@ -402,7 +402,7 @@ fn winning_a_pinnacle_map_gives_its_own_unique() {
 #[test]
 fn a_second_path_opens_at_level_20_and_shares_passive_points() {
     let mut p = Profile::new(3);
-    let spec = SPECS.iter().position(|s| s.class == Class::Archer).unwrap();
+    let spec = SPECS.iter().position(|s| s.class == Class::Ranger).unwrap();
     assert!(!p.choose_spec(0, spec));
     p.roster[0].level = 20;
     assert!(!p.choose_spec(0, spec + 3), "another class's path");
@@ -633,13 +633,32 @@ fn leaving_a_map_leaves_the_loot_behind() {
 }
 
 #[test]
+fn a_save_from_the_six_classes_keeps_its_wardens() {
+    let mut p = Profile::new(3);
+    p.roster[0].level = 30;
+    let mut save: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
+    save["version"] = 3.into();
+    for (i, (class, spec)) in [("Grave", 10), ("Trapper", 13), ("Storm", 16), ("Iron", 7)].into_iter().enumerate() {
+        let m = &mut save["roster"][i];
+        m["class"] = class.into();
+        m["spec"] = spec.into();
+        m["spec_taken"] = 2.into();
+        m["passives"] = serde_json::json!([270]);
+    }
+    let r = Profile::load(&save.to_string()).unwrap().roster;
+    let got: Vec<_> = r.iter().map(|m| (m.class, m.spec, m.spec_taken, m.passives.len())).collect();
+    assert_eq!(got, [(Class::Mage, None, 0, 0), (Class::Ranger, None, 0, 0), (Class::Templar, Some(10), 2, 1), (Class::Warrior, Some(7), 2, 1)]);
+    assert_eq!(SPECS[10].name, "Windcaller");
+}
+
+#[test]
 fn an_older_save_gains_the_later_classes_once() {
     let mut p = Profile::new(3);
     p.roster.truncate(3);
     p.version = 2;
     let loaded = Profile::load(&p.save()).unwrap();
-    assert_eq!(loaded.roster.len(), 6);
-    assert_eq!(Profile::load(&loaded.save()).unwrap().roster.len(), 6);
+    assert_eq!(loaded.roster.len(), 4);
+    assert_eq!(Profile::load(&loaded.save()).unwrap().roster.len(), 4);
 }
 
 #[test]

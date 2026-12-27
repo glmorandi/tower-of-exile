@@ -8,7 +8,7 @@ pub const STASH: usize = 100;
 pub const LEVEL_CAP: u32 = 100;
 pub const GEM_CAP: u32 = 20;
 /// Bumped when a save needs converting: 2 the 300-node tree, 3 the three later classes.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 pub(crate) const SUPPORT_LEVELS: [u32; 5] = [1, 10, 25, 45, 70];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
@@ -565,6 +565,26 @@ const NAMES: [&str; 20] = [
     "Ash", "Brann", "Cyra", "Dain", "Edda", "Fenn", "Garr", "Hild", "Ivo", "Jora",
     "Kael", "Lune", "Mor", "Nyx", "Orrin", "Pike", "Quill", "Rook", "Sable", "Tarn",
 ];
+
+/// Gravecaller and Trapper are gone: their Wardens keep level and gear, and get their points back.
+fn retire_classes(p: &mut Profile, text: &str) -> Option<()> {
+    let old: serde_json::Value = serde_json::from_str(text).ok()?;
+    for (m, o) in p.roster.iter_mut().zip(old["roster"].as_array()?) {
+        if matches!(o["class"].as_str(), Some("Grave" | "Trapper")) {
+            m.passives.clear();
+        }
+        // Their six paths sat between Warrior's and Templar's.
+        m.spec = match m.spec {
+            Some(s @ 0..9) => Some(s),
+            Some(s @ 15..18) => Some(s - 6),
+            _ => None,
+        };
+        if m.spec.is_none() {
+            m.spec_taken = 0;
+        }
+    }
+    Some(())
+}
 
 impl Profile {
     pub fn new(seed: u64) -> Profile {
@@ -1126,14 +1146,15 @@ impl Profile {
             // The tree changed shape: hand the points back.
             p.roster.iter_mut().for_each(|m| m.passives.clear());
         }
+        if p.version < 4 {
+            retire_classes(&mut p, text)?;
+        }
         if p.version < 3 {
-            // The later classes join an old warband.
-            for class in [Class::Grave, Class::Trapper, Class::Storm] {
-                if p.roster.len() < ROSTER {
-                    let level = p.roster.iter().map(|m| m.level).max().unwrap_or(1).saturating_sub(2).max(1);
-                    let m = p.merc(class, Rarity::Normal, level);
-                    p.roster.push(m);
-                }
+            // Templar joins an old warband.
+            if p.roster.len() < ROSTER {
+                let level = p.roster.iter().map(|m| m.level).max().unwrap_or(1).saturating_sub(2).max(1);
+                let m = p.merc(Class::Templar, Rarity::Normal, level);
+                p.roster.push(m);
             }
         }
         p.version = VERSION;

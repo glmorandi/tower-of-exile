@@ -99,7 +99,7 @@ fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
         label(c, "TOWER OF EXILE", 56., GOLD);
         label(c, "Place exiled Wardens. Grow their builds. Hold the road.", 18., DIM);
         row(c, |r| {
-            for class in [Class::Archer, Class::Pyromancer, Class::Iron, Class::Grave, Class::Trapper, Class::Storm] {
+            for class in Class::ALL {
                 icon(r, art.warden(class), 72.);
             }
         });

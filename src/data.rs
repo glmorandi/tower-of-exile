@@ -3,21 +3,32 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Class {
-    Archer,
-    Pyromancer,
-    Iron,
-    Grave,
-    Trapper,
-    Storm,
+    #[serde(alias = "Archer", alias = "Trapper")]
+    Ranger,
+    #[serde(alias = "Pyromancer", alias = "Grave")]
+    Mage,
+    #[serde(alias = "Iron")]
+    Warrior,
+    #[serde(alias = "Storm")]
+    Templar,
 }
 
 impl Class {
-    pub const ALL: [Class; 6] = [Class::Archer, Class::Pyromancer, Class::Iron, Class::Grave, Class::Trapper, Class::Storm];
+    pub const ALL: [Class; 4] = [Class::Ranger, Class::Mage, Class::Warrior, Class::Templar];
     pub fn name(self) -> &'static str {
-        ["Archer", "Pyromancer", "Warden of Iron", "Gravecaller", "Trapper", "Stormwarden"][self as usize]
+        ["Ranger", "Mage", "Warrior", "Templar"][self as usize]
+    }
+    /// The attribute is a theme, not a stat.
+    pub fn identity(self) -> (&'static str, &'static str) {
+        [
+            ("Dexterity", "Precision, agility and ranged combat."),
+            ("Intelligence", "Magic and supernatural forces."),
+            ("Strength", "Physical power and martial prowess."),
+            ("Faith", "Divine power and spiritual conviction."),
+        ][self as usize]
     }
     pub fn starting_skill(self) -> usize {
-        [0, 5, 10, 24, 25, 26][self as usize]
+        [0, 5, 10, 26][self as usize]
     }
 }
 
@@ -115,7 +126,7 @@ pub const SKILLS: [Skill; 43] = [
     skill("Aegis Drum", Aura(Buff::Crit(0.12)), Physical, 0., 0., 4.),
     skill("Quake", Burst, Physical, 22., 0.6, 2.5),
     skill("Miasma", Burst, Poison, 8., 1.2, 2.5),
-    // 24: the three later classes and their gems.
+    // 24: minions, ground, knockback and their gems.
     skill("Raise Skeleton", Summon(4), Physical, 9., 1.0, 3.5),
     skill("Caltrops", Zone(1.0, 4.), Physical, 5., 0.5, 3.5),
     with(skill("Thunder Clap", Burst, Lightning, 6., 0.8, 2.2), &[Mod::Knockback(0.35)]),
@@ -126,7 +137,7 @@ pub const SKILLS: [Skill; 43] = [
     skill("Chakram", Jump(4), Physical, 9., 1.1, 3.5),
     with(skill("Frost Trap", Zone(1.5, 4.), Cold, 5., 0.35, 3.5), &[Mod::Slow(0.3)]),
     skill("Soul Swarm", Summon(6), Poison, 3.5, 1.5, 3.5),
-    // 34: specialization skills of the later classes.
+    // 34: specialization skills. 34 to 39 lost their paths; saved runs still point at these indices.
     skill("Grave Legion", Summon(8), Cold, 8., 1.0, 4.5),
     with(skill("Bone Colossus", Summon(2), Physical, 26., 0.35, 4.), &[Mod::Knockback(0.6)]),
     skill("Plague Idols", Zone(2.0, 6.), Poison, 9., 0.3, 4.),
@@ -263,69 +274,51 @@ pub const TRAITS: [Trait; 10] = [
     quirk("Inspiring (+30% aura effect)", &[Mod::AuraEffect(0.3)]),
 ];
 
-pub const NOTABLES: [(&str, Class, &[Mod]); 54] = [
-    ("Threading Arrows", Class::Archer, &[Mod::Pierce(3)]),
-    ("Eagle Eye", Class::Archer, &[Mod::Range(1.5)]),
-    ("Assassin", Class::Archer, &[Mod::CritDamage(0.5), Mod::Crit(0.1)]),
-    ("Fletcher", Class::Archer, &[Mod::Projectiles(1), Mod::Damage(-0.1)]),
-    ("Rapid Draw", Class::Archer, &[Mod::Speed(0.2)]),
-    ("Barbed Heads", Class::Archer, &[Mod::BleedSplash, Mod::Ailment(0.3)]),
-    ("Toxicologist", Class::Archer, &[Mod::PoisonSpread, Mod::Ailment(0.3)]),
-    ("Marksman", Class::Archer, &[Mod::Damage(0.3)]),
-    ("Finisher", Class::Archer, &[Mod::Cull(0.1)]),
-    ("Wildfire Heart", Class::Pyromancer, &[Mod::Proliferate]),
-    ("Conflagration", Class::Pyromancer, &[Mod::Area(0.3)]),
-    ("Pyre", Class::Pyromancer, &[Mod::Explode(0.1)]),
-    ("Kindling", Class::Pyromancer, &[Mod::Ailment(0.5)]),
-    ("Channeler", Class::Pyromancer, &[Mod::Speed(0.2)]),
-    ("Rime", Class::Pyromancer, &[Mod::Shatter, Mod::Damage(0.1)]),
-    ("Stormcaller", Class::Pyromancer, &[Mod::ShockJump, Mod::Damage(0.1)]),
-    ("Ashen Focus", Class::Pyromancer, &[Mod::Damage(0.3)]),
-    ("Piercing Flame", Class::Pyromancer, &[Mod::Penetration(0.25)]),
-    ("Sunder", Class::Iron, &[Mod::Slow(0.2), Mod::Penetration(0.15)]),
-    ("Warlord", Class::Iron, &[Mod::AuraEffect(0.25)]),
-    ("Blood Tide", Class::Iron, &[Mod::BleedSplash]),
-    ("Giant's Reach", Class::Iron, &[Mod::Range(1.0)]),
-    ("Berserker", Class::Iron, &[Mod::Speed(0.2)]),
-    ("Executioner", Class::Iron, &[Mod::Cull(0.15)]),
-    ("Crusher", Class::Iron, &[Mod::Damage(0.35)]),
-    ("Banner Lord", Class::Iron, &[Mod::AuraEffect(0.25), Mod::Range(0.5)]),
-    ("Shockwave", Class::Iron, &[Mod::Explode(0.1)]),
-    ("Bone Harvest", Class::Grave, &[Mod::Explode(0.1)]),
-    ("Long Death", Class::Grave, &[Mod::Duration(0.5)]),
-    ("Army of One", Class::Grave, &[Mod::Damage(0.35)]),
-    ("Extra Ribs", Class::Grave, &[Mod::Projectiles(1)]),
-    ("Grave Haste", Class::Grave, &[Mod::Speed(0.2)]),
-    ("Rot Touch", Class::Grave, &[Mod::PoisonSpread, Mod::Ailment(0.3)]),
-    ("Cold Grip", Class::Grave, &[Mod::Slow(0.2)]),
-    ("Overlord", Class::Grave, &[Mod::Damage(0.3)]),
-    ("Soul Reaper", Class::Grave, &[Mod::Cull(0.12)]),
-    ("Deep Snares", Class::Trapper, &[Mod::Duration(0.6)]),
-    ("Wide Net", Class::Trapper, &[Mod::Area(0.3)]),
-    ("Quick Hands", Class::Trapper, &[Mod::Speed(0.2)]),
-    ("Spring Loaded", Class::Trapper, &[Mod::Knockback(0.3)]),
-    ("Serrated Iron", Class::Trapper, &[Mod::BleedSplash, Mod::Ailment(0.3)]),
-    ("Tar Coating", Class::Trapper, &[Mod::Slow(0.25)]),
-    ("Long Throw", Class::Trapper, &[Mod::Range(1.0)]),
-    ("Saboteur", Class::Trapper, &[Mod::Damage(0.3)]),
-    ("Shrapnel", Class::Trapper, &[Mod::Explode(0.1)]),
-    ("Static", Class::Storm, &[Mod::ShockJump, Mod::Damage(0.1)]),
-    ("Gale Force", Class::Storm, &[Mod::Knockback(0.4)]),
-    ("Forked", Class::Storm, &[Mod::Projectiles(1), Mod::Damage(-0.1)]),
-    ("Tailwind", Class::Storm, &[Mod::Speed(0.2)]),
-    ("Far Thunder", Class::Storm, &[Mod::Range(1.0)]),
-    ("Eye of the Storm", Class::Storm, &[Mod::Area(0.3)]),
-    ("Overload", Class::Storm, &[Mod::Crit(0.1), Mod::CritDamage(0.4)]),
-    ("Ground Current", Class::Storm, &[Mod::Penetration(0.25)]),
-    ("Skybreaker", Class::Storm, &[Mod::Damage(0.3)]),
+pub const NOTABLES: [(&str, Class, &[Mod]); 36] = [
+    ("Threading Arrows", Class::Ranger, &[Mod::Pierce(3)]),
+    ("Eagle Eye", Class::Ranger, &[Mod::Range(1.5)]),
+    ("Assassin", Class::Ranger, &[Mod::CritDamage(0.5), Mod::Crit(0.1)]),
+    ("Fletcher", Class::Ranger, &[Mod::Projectiles(1), Mod::Damage(-0.1)]),
+    ("Rapid Draw", Class::Ranger, &[Mod::Speed(0.2)]),
+    ("Barbed Heads", Class::Ranger, &[Mod::BleedSplash, Mod::Ailment(0.3)]),
+    ("Toxicologist", Class::Ranger, &[Mod::PoisonSpread, Mod::Ailment(0.3)]),
+    ("Marksman", Class::Ranger, &[Mod::Damage(0.3)]),
+    ("Finisher", Class::Ranger, &[Mod::Cull(0.1)]),
+    ("Wildfire Heart", Class::Mage, &[Mod::Proliferate]),
+    ("Conflagration", Class::Mage, &[Mod::Area(0.3)]),
+    ("Pyre", Class::Mage, &[Mod::Explode(0.1)]),
+    ("Kindling", Class::Mage, &[Mod::Ailment(0.5)]),
+    ("Channeler", Class::Mage, &[Mod::Speed(0.2)]),
+    ("Rime", Class::Mage, &[Mod::Shatter, Mod::Damage(0.1)]),
+    ("Stormcaller", Class::Mage, &[Mod::ShockJump, Mod::Damage(0.1)]),
+    ("Ashen Focus", Class::Mage, &[Mod::Damage(0.3)]),
+    ("Piercing Flame", Class::Mage, &[Mod::Penetration(0.25)]),
+    ("Sunder", Class::Warrior, &[Mod::Slow(0.2), Mod::Penetration(0.15)]),
+    ("Warlord", Class::Warrior, &[Mod::AuraEffect(0.25)]),
+    ("Blood Tide", Class::Warrior, &[Mod::BleedSplash]),
+    ("Giant's Reach", Class::Warrior, &[Mod::Range(1.0)]),
+    ("Berserker", Class::Warrior, &[Mod::Speed(0.2)]),
+    ("Executioner", Class::Warrior, &[Mod::Cull(0.15)]),
+    ("Crusher", Class::Warrior, &[Mod::Damage(0.35)]),
+    ("Banner Lord", Class::Warrior, &[Mod::AuraEffect(0.25), Mod::Range(0.5)]),
+    ("Shockwave", Class::Warrior, &[Mod::Explode(0.1)]),
+    ("Static", Class::Templar, &[Mod::ShockJump, Mod::Damage(0.1)]),
+    ("Gale Force", Class::Templar, &[Mod::Knockback(0.4)]),
+    ("Forked", Class::Templar, &[Mod::Projectiles(1), Mod::Damage(-0.1)]),
+    ("Tailwind", Class::Templar, &[Mod::Speed(0.2)]),
+    ("Far Thunder", Class::Templar, &[Mod::Range(1.0)]),
+    ("Eye of the Storm", Class::Templar, &[Mod::Area(0.3)]),
+    ("Overload", Class::Templar, &[Mod::Crit(0.1), Mod::CritDamage(0.4)]),
+    ("Ground Current", Class::Templar, &[Mod::Penetration(0.25)]),
+    ("Skybreaker", Class::Templar, &[Mod::Damage(0.3)]),
 ];
 
 // The passive tree: RINGS concentric circles of SPOKES nodes.
 pub const RINGS: usize = 10;
 pub const SPOKES: usize = 30;
 pub const NODES: usize = RINGS * SPOKES;
-// The later classes sit between the first three, so old trees stay valid.
-const START: [usize; 6] = [0, 10, 20, 5, 15, 25];
+// Spokes kept from the six-class tree, so old trees stay valid.
+const START: [usize; 4] = [0, 10, 20, 25];
 
 pub fn class_start(class: Class) -> usize {
     (RINGS - 1) * SPOKES + START[class as usize]
@@ -345,7 +338,7 @@ pub fn neighbours(node: usize) -> [Option<usize>; 4] {
 pub fn notable(node: usize) -> Option<usize> {
     const AT: [(usize, isize); 9] = [(8, -2), (8, 2), (7, 0), (6, -3), (6, 3), (5, -1), (4, 2), (3, -2), (2, 0)];
     let (ring, spoke) = (node / SPOKES, node % SPOKES);
-    (0..6).find_map(|class| {
+    (0..START.len()).find_map(|class| {
         AT.iter()
             .position(|&(r, off)| r == ring && (START[class] as isize + off).rem_euclid(SPOKES as isize) as usize == spoke)
             .map(|i| class * 9 + i)
@@ -375,25 +368,19 @@ const fn spec(name: &'static str, class: Class, skill: usize, nodes: [&'static [
     Spec { name, class, skill, nodes }
 }
 
-pub const SPECS: [Spec; 18] = [
-    spec("Siegemaster", Class::Archer, 15, [&[Mod::Damage(0.2)], &[Mod::Range(0.5)], &[Mod::Area(0.25)], &[Mod::Penetration(0.2)], &[Mod::Explode(0.1)]]),
-    spec("Ranger", Class::Archer, 16, [&[Mod::Speed(0.15)], &[Mod::Pierce(2)], &[Mod::Shatter], &[Mod::Crit(0.1)], &[Mod::Projectiles(1)]]),
-    spec("Hunter", Class::Archer, 17, [&[Mod::Crit(0.08)], &[Mod::CritDamage(0.4)], &[Mod::AuraEffect(0.3)], &[Mod::Cull(0.08)], &[Mod::Damage(0.4)]]),
-    spec("Inferno", Class::Pyromancer, 18, [&[Mod::Damage(0.2)], &[Mod::Ailment(0.4)], &[Mod::Proliferate], &[Mod::Area(0.3)], &[Mod::Explode(0.15)]]),
-    spec("Frostbinder", Class::Pyromancer, 19, [&[Mod::Slow(0.2)], &[Mod::Area(0.25)], &[Mod::Shatter], &[Mod::Damage(0.3)], &[Mod::Penetration(0.25)]]),
-    spec("Tempest", Class::Pyromancer, 20, [&[Mod::Speed(0.15)], &[Mod::ShockJump], &[Mod::Damage(0.25)], &[Mod::Crit(0.1)], &[Mod::Range(1.0)]]),
-    spec("Marshal", Class::Iron, 21, [&[Mod::AuraEffect(0.2)], &[Mod::Range(0.5)], &[Mod::AuraEffect(0.3)], &[Mod::Speed(0.2)], &[Mod::AuraEffect(0.4)]]),
-    spec("Juggernaut", Class::Iron, 22, [&[Mod::Damage(0.25)], &[Mod::Slow(0.25)], &[Mod::Cull(0.1)], &[Mod::Area(0.3)], &[Mod::Damage(0.5)]]),
-    spec("Plaguebearer", Class::Iron, 23, [&[Mod::Ailment(0.4)], &[Mod::PoisonSpread], &[Mod::Speed(0.2)], &[Mod::Damage(0.3)], &[Mod::Explode(0.1)]]),
-    spec("Lich", Class::Grave, 34, [&[Mod::Slow(0.2)], &[Mod::Duration(0.4)], &[Mod::Shatter], &[Mod::Projectiles(1)], &[Mod::Damage(0.4)]]),
-    spec("Bonelord", Class::Grave, 35, [&[Mod::Damage(0.25)], &[Mod::Knockback(0.3)], &[Mod::Duration(0.5)], &[Mod::Explode(0.15)], &[Mod::Damage(0.5)]]),
-    spec("Witch Doctor", Class::Grave, 36, [&[Mod::Ailment(0.4)], &[Mod::PoisonSpread], &[Mod::Area(0.3)], &[Mod::Duration(0.5)], &[Mod::Damage(0.4)]]),
-    spec("Demolitionist", Class::Trapper, 37, [&[Mod::Damage(0.2)], &[Mod::Area(0.3)], &[Mod::Explode(0.12)], &[Mod::Knockback(0.4)], &[Mod::Damage(0.45)]]),
-    spec("Snaremaster", Class::Trapper, 38, [&[Mod::Duration(0.4)], &[Mod::Slow(0.3)], &[Mod::Area(0.25)], &[Mod::Cull(0.1)], &[Mod::Damage(0.4)]]),
-    spec("Alchemist", Class::Trapper, 39, [&[Mod::Ailment(0.4)], &[Mod::Penetration(0.25)], &[Mod::PoisonSpread], &[Mod::Speed(0.2)], &[Mod::Damage(0.4)]]),
-    spec("Thunderlord", Class::Storm, 40, [&[Mod::Damage(0.25)], &[Mod::ShockJump], &[Mod::Crit(0.1)], &[Mod::Area(0.3)], &[Mod::Damage(0.45)]]),
-    spec("Windcaller", Class::Storm, 41, [&[Mod::Knockback(0.4)], &[Mod::Speed(0.2)], &[Mod::Range(0.5)], &[Mod::Damage(0.3)], &[Mod::Speed(0.25)]]),
-    spec("Frostcaller", Class::Storm, 42, [&[Mod::Slow(0.2)], &[Mod::Duration(0.4)], &[Mod::Shatter], &[Mod::Area(0.3)], &[Mod::Damage(0.4)]]),
+pub const SPECS: [Spec; 12] = [
+    spec("Siegemaster", Class::Ranger, 15, [&[Mod::Damage(0.2)], &[Mod::Range(0.5)], &[Mod::Area(0.25)], &[Mod::Penetration(0.2)], &[Mod::Explode(0.1)]]),
+    spec("Sharpshooter", Class::Ranger, 16, [&[Mod::Speed(0.15)], &[Mod::Pierce(2)], &[Mod::Shatter], &[Mod::Crit(0.1)], &[Mod::Projectiles(1)]]),
+    spec("Hunter", Class::Ranger, 17, [&[Mod::Crit(0.08)], &[Mod::CritDamage(0.4)], &[Mod::AuraEffect(0.3)], &[Mod::Cull(0.08)], &[Mod::Damage(0.4)]]),
+    spec("Inferno", Class::Mage, 18, [&[Mod::Damage(0.2)], &[Mod::Ailment(0.4)], &[Mod::Proliferate], &[Mod::Area(0.3)], &[Mod::Explode(0.15)]]),
+    spec("Frostbinder", Class::Mage, 19, [&[Mod::Slow(0.2)], &[Mod::Area(0.25)], &[Mod::Shatter], &[Mod::Damage(0.3)], &[Mod::Penetration(0.25)]]),
+    spec("Tempest", Class::Mage, 20, [&[Mod::Speed(0.15)], &[Mod::ShockJump], &[Mod::Damage(0.25)], &[Mod::Crit(0.1)], &[Mod::Range(1.0)]]),
+    spec("Marshal", Class::Warrior, 21, [&[Mod::AuraEffect(0.2)], &[Mod::Range(0.5)], &[Mod::AuraEffect(0.3)], &[Mod::Speed(0.2)], &[Mod::AuraEffect(0.4)]]),
+    spec("Juggernaut", Class::Warrior, 22, [&[Mod::Damage(0.25)], &[Mod::Slow(0.25)], &[Mod::Cull(0.1)], &[Mod::Area(0.3)], &[Mod::Damage(0.5)]]),
+    spec("Plaguebearer", Class::Warrior, 23, [&[Mod::Ailment(0.4)], &[Mod::PoisonSpread], &[Mod::Speed(0.2)], &[Mod::Damage(0.3)], &[Mod::Explode(0.1)]]),
+    spec("Thunderlord", Class::Templar, 40, [&[Mod::Damage(0.25)], &[Mod::ShockJump], &[Mod::Crit(0.1)], &[Mod::Area(0.3)], &[Mod::Damage(0.45)]]),
+    spec("Windcaller", Class::Templar, 41, [&[Mod::Knockback(0.4)], &[Mod::Speed(0.2)], &[Mod::Range(0.5)], &[Mod::Damage(0.3)], &[Mod::Speed(0.25)]]),
+    spec("Frostcaller", Class::Templar, 42, [&[Mod::Slow(0.2)], &[Mod::Duration(0.4)], &[Mod::Shatter], &[Mod::Area(0.3)], &[Mod::Damage(0.4)]]),
 ];
 
 pub struct Unique {

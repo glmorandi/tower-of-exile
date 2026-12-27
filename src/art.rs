@@ -30,7 +30,7 @@ fn palette(c: char) -> Option<[u8; 3]> {
     })
 }
 
-const ARCHER: &[&str] = &[
+const RANGER: &[&str] = &[
     ".....EEE....n...",
     "....EeeeE...wn..",
     "....Eesse...w.n.",
@@ -46,7 +46,7 @@ const ARCHER: &[&str] = &[
     ".....nn.nn......",
     "....NNn.nNN.....",
 ];
-const PYRO: &[&str] = &[
+const MAGE: &[&str] = &[
     "......rr....y...",
     ".....rrrr..yoy..",
     "....rrRRrr.oro..",
@@ -62,7 +62,7 @@ const PYRO: &[&str] = &[
     "...RoRRRRoR.n...",
     "....NN..NN......",
 ];
-const IRON: &[&str] = &[
+const WARRIOR: &[&str] = &[
     ".....gwwg.......",
     "....gwWWWg...ww.",
     "....gkkkkg..wWWw",
@@ -78,39 +78,7 @@ const IRON: &[&str] = &[
     ".....WG.WG......",
     "....GGG.GGG.....",
 ];
-const GRAVE: &[&str] = &[
-    "......PP....ww..",
-    ".....PppP..wkwk.",
-    "....PpkkpP.wwww.",
-    "....PkwwkP..ww..",
-    "....PkckcP..n...",
-    ".....PkkP...n...",
-    "....PpPPpP..n...",
-    "...PpPwwPpPsn...",
-    "...sPPwwPP..n...",
-    "...wPPwwPP..n...",
-    "....PpPPpP..n...",
-    "...PpPPPPpP.n...",
-    "...PPPPPPPP.n...",
-    "....kk..kk......",
-];
-const TRAPPER: &[&str] = &[
-    "................",
-    ".....NNNN.......",
-    "....NnnnnN......",
-    "...NNNNNNNN.....",
-    ".....sksk.......",
-    ".....ssss..WWW..",
-    "....ennnne.W.W..",
-    "...enNnnNneW....",
-    "...snnyynns.....",
-    "..WW.NNNN.......",
-    ".W..WnnNn.......",
-    ".WWWWNN.NN......",
-    ".....nn.nn......",
-    "....kkk.kkk.....",
-];
-const STORM: &[&str] = &[
+const TEMPLAR: &[&str] = &[
     "........y.......",
     "......wwy...y...",
     ".....wwwwy.ycy..",
@@ -425,7 +393,7 @@ fn speckle(base: [u8; 3], seed: u32) -> Image {
 
 #[derive(Resource)]
 pub(crate) struct Art {
-    wardens: [Handle<Image>; 6],
+    wardens: [Handle<Image>; 4],
     /// Ghoul, imp, beetle.
     pub foes: [Handle<Image>; 3],
     pub brute: Handle<Image>,
@@ -453,7 +421,7 @@ impl Art {
 pub(crate) fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let mut add = |i: Image| images.add(i);
     commands.insert_resource(Art {
-        wardens: [ARCHER, PYRO, IRON, GRAVE, TRAPPER, STORM].map(|r| add(draw(r))),
+        wardens: [RANGER, MAGE, WARRIOR, TEMPLAR].map(|r| add(draw(r))),
         foes: [GHOUL, IMP, BEETLE].map(|r| add(draw(r))),
         brute: add(draw(BRUTE)),
         boss: add(draw(BOSS)),

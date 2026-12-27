@@ -31,6 +31,8 @@ fn wardens(ui: &mut ChildSpawnerCommands, art: &Art) {
                     icon(r, art.warden(class), 40.);
                     label(r, class.name(), 20., color(class));
                 });
+                let (attribute, identity) = class.identity();
+                label(c, format!("{attribute}: {identity}"), 14., DIM);
                 label(c, format!("Starts with {}", SKILLS[class.starting_skill()].blurb()), 14., Color::WHITE);
                 label(c, format!("Paths, from level {SPEC_LEVEL}:"), 13., DIM);
                 for spec in SPECS.iter().filter(|s| s.class == class) {
@@ -55,7 +57,10 @@ fn source(skill: usize) -> String {
 }
 
 fn skills(ui: &mut ChildSpawnerCommands, page: usize) {
-    grid(ui, page, SKILLS.len(), SKILLS_PER_PAGE, 290., |c, i| {
+    // Skills of retired paths stay in the table but can't be had.
+    let known: Vec<usize> = (0..SKILLS.len()).filter(|i| DROPPABLE.contains(i) || SPECS.iter().any(|s| s.skill == *i)).collect();
+    grid(ui, page, known.len(), SKILLS_PER_PAGE, 290., |c, n| {
+        let i = known[n];
         let s = &SKILLS[i];
         label(c, s.name, 17., GOLD);
         label(c, s.how(), 13., Color::WHITE);
