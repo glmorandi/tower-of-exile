@@ -1351,3 +1351,18 @@ fn the_experience_prize_pays_a_quarter_more() {
     let plain = xp(None);
     assert_eq!(xp(Some(Prize::Experience)), plain * 5 / 4);
 }
+
+#[test]
+fn the_halves_of_a_splitter_keep_the_omen_on_its_wave() {
+    let mut g = before_wave(5);
+    g.omen = Some(Omen { curse: Curse::Resist, prize: Prize::Rarity });
+    g.omen_wave = 5;
+    g.start_wave();
+    let parent = g.spawn(1., 100., false);
+    (parent.hp, parent.bleed, parent.family) = (0.1, (1000., 1.), Some(Family::Splitters));
+    let resist = parent.resist;
+    g.step(DT);
+    let halves: Vec<_> = g.enemies.iter().filter(|e| e.child).collect();
+    assert_eq!(halves.len(), 2);
+    assert!(resist > 0. && halves.iter().all(|e| e.resist == resist));
+}

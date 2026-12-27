@@ -673,7 +673,7 @@ impl Game {
         if e.family == Some(Family::Splitters) {
             for back in [0., 0.3] {
                 let hp = e.max_hp * CHILD_LIFE;
-                self.add(Enemy { child: true, distance: (e.distance - back).max(0.), hp, max_hp: hp, armour: e.armour, ..Default::default() });
+                self.add(Enemy { child: true, distance: (e.distance - back).max(0.), hp, max_hp: hp, armour: e.armour, resist: e.resist, ..Default::default() });
             }
         }
     }
