@@ -20,6 +20,10 @@ pub(crate) struct OnScreen;
 #[derive(Component)]
 pub(crate) struct Status;
 
+/// The answer to the last action, apart from the running numbers so it stands out.
+#[derive(Component)]
+pub(crate) struct Notice;
+
 /// An item as a card: its picture, its name in the rarity colour, what it does.
 fn item_card(parent: &mut ChildSpawnerCommands, art: &Art, item: &Item) {
     let node = Node { column_gap: px(8), padding: px(6).all(), align_items: AlignItems::Center, border: px(2).left(), flex_shrink: 1., ..default() };
@@ -151,11 +155,15 @@ fn header(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
         });
     }
     let status = (Status, Text::default(), TextFont { font_size: FontSize::Px(15.), ..default() });
+    let notice = (Notice, Text::default(), TextFont { font_size: FontSize::Px(16.), ..default() }, TextColor(GOLD));
     if s.screen == Screen::Battle {
-        let node = Node { align_self: AlignSelf::FlexStart, padding: px(8).all(), border_radius: BorderRadius::all(px(8)), ..default() };
-        ui.spawn((node, BackgroundColor(PANEL))).with_child(status);
+        let node = Node { flex_direction: FlexDirection::Column, align_self: AlignSelf::FlexStart, padding: px(8).all(), border_radius: BorderRadius::all(px(8)), ..default() };
+        ui.spawn((node, BackgroundColor(PANEL))).with_children(|hud| {
+            hud.spawn(status);
+            hud.spawn(notice);
+        });
     } else {
-        ui.spawn(status);
+        ui.spawn(notice);
     }
     if build {
         build_ui::header(ui, s, art);
@@ -425,7 +433,12 @@ fn results(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art, won: bool) {
 }
 
 /// The line that changes every frame.
-pub(crate) fn refresh(s: Res<Session>, mut status: Query<&mut Text, With<Status>>) {
+pub(crate) fn refresh(s: Res<Session>, mut status: Query<&mut Text, With<Status>>, mut notice: Query<&mut Text, (With<Notice>, Without<Status>)>) {
+    for mut text in &mut notice {
+        if text.0 != s.message {
+            text.0.clone_from(&s.message);
+        }
+    }
     let line = match (&s.screen, &s.profile.run) {
         (Screen::Battle, Some(g)) => {
             let waves = g.total_waves().map_or("endless".into(), |w| w.to_string());
@@ -435,8 +448,8 @@ pub(crate) fn refresh(s: Res<Session>, mut status: Query<&mut Text, With<Status>
                 MapKind::Endless => "Endless".into(),
             };
             let mut line = format!(
-                "{name} | Wave {}/{waves} | Gold {} | Lives {} | Enemies {} | {}x  {}",
-                g.wave, g.gold, g.lives, g.enemies.len(), s.speed, s.message,
+                "{name} | Wave {}/{waves} | Gold {} | Lives {} | Enemies {} | {}x",
+                g.wave, g.gold, g.lives, g.enemies.len(), s.speed,
             );
             if let Some(boss) = g.enemies.iter().find_map(|e| e.boss) {
                 line += &format!("\nBoss: {}", boss.name());
@@ -455,7 +468,7 @@ pub(crate) fn refresh(s: Res<Session>, mut status: Query<&mut Text, With<Status>
             }
             line
         }
-        _ => s.message.clone(),
+        _ => return,
     };
     for mut text in &mut status {
         if text.0 != line {
