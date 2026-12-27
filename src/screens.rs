@@ -156,7 +156,7 @@ fn header(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     let status = (Status, Text::default(), TextFont { font_size: FontSize::Px(15.), ..default() });
     let notice = (Notice, Text::default(), TextFont { font_size: FontSize::Px(16.), ..default() }, TextColor(GOLD));
     if s.screen == Screen::Battle {
-        let node = Node { flex_direction: FlexDirection::Column, align_self: AlignSelf::FlexStart, padding: px(8).all(), border_radius: BorderRadius::all(px(8)), ..default() };
+        let node = Node { flex_direction: FlexDirection::Column, align_self: AlignSelf::FlexStart, padding: UiRect::axes(px(8), px(4)), border_radius: BorderRadius::all(px(8)), ..default() };
         ui.spawn((node, BackgroundColor(PANEL))).with_children(|hud| {
             hud.spawn(status);
             hud.spawn(notice);
