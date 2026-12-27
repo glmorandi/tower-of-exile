@@ -740,3 +740,20 @@ fn the_dps_estimate_rises_with_a_damage_item() {
     m.items[Slot::Ring as usize] = Some(Item { slot: Slot::Ring, class: None, rarity: Rarity::Rare, level: 1, affixes: vec![Affix::Damage(0.5)], unique: None, crafted: None, base: None });
     assert!(before > 0. && m.dps() > before * 1.2, "{before} -> {}", m.dps());
 }
+
+#[test]
+fn every_kill_and_the_damage_behind_it_is_credited_to_a_warden_skill() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    p.place(1, 3);
+    p.start_wave();
+    while p.step(DT).is_none() {}
+    let g = p.run.as_ref().unwrap();
+    assert_eq!(g.stats.iter().map(|s| s.kills).sum::<u32>(), g.kills);
+    assert!(g.stats.iter().all(|s| g.wardens.iter().any(|w| w.fighter.id == s.by.owner)));
+    let damage: f32 = g.stats.iter().map(|s| s.damage).sum();
+    // No more than the life that was actually there.
+    assert!(damage > 0. && damage <= 60. * wave_hp(1, 1) * 1.01, "{damage}");
+    assert!(g.time > 0.);
+}

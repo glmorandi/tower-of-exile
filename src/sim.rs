@@ -81,6 +81,21 @@ impl Warden {
     }
 }
 
+/// Who dealt some damage: a Warden and the skill they used.
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize, Debug)]
+pub struct Source {
+    pub owner: u32,
+    pub skill: usize,
+}
+
+/// What one skill of one Warden has done on this map.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug)]
+pub struct Stat {
+    pub by: Source,
+    pub damage: f32,
+    pub kills: u32,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Enemy {
     pub distance: f32,
@@ -102,6 +117,15 @@ pub struct Enemy {
     pub bleed: (f32, f32),
     pub ignite: (f32, f32),
     pub poison: (f32, f32),
+    /// Who to credit for each ailment, and for whatever a death sets off.
+    #[serde(default)]
+    bleed_by: Source,
+    #[serde(default)]
+    ignite_by: Source,
+    #[serde(default)]
+    poison_by: Source,
+    #[serde(default)]
+    by: Source,
     chains: Chains,
     hex_taken: f32,
     /// Seconds until the next ability of an elite or boss.
@@ -162,12 +186,14 @@ enum Burst {
     Shock,
 }
 
+
 #[derive(Clone, Copy)]
 struct Blast {
     x: f32,
     y: f32,
     delay: f32,
     what: Burst,
+    by: Source,
 }
 
 #[derive(Clone, Copy)]
@@ -225,6 +251,13 @@ pub struct Game {
     elite_next: bool,
     #[serde(default)]
     spawned: u32,
+    /// Seconds of combat on this map, and lives lost to it.
+    #[serde(default)]
+    pub time: f32,
+    #[serde(default)]
+    pub leaked: u32,
+    #[serde(default)]
+    pub stats: Vec<Stat>,
     seed: u64,
 }
 
@@ -274,10 +307,13 @@ fn near(enemies: &[Enemy], at: (f32, f32), radius: f32) -> Vec<usize> {
         .collect()
 }
 
-fn stronger(current: &mut (f32, f32), dps: f32, time: f32) {
-    if current.1 <= 0. || dps > current.0 {
+/// Replaces a weaker or spent ailment, and says whether it did.
+fn stronger(current: &mut (f32, f32), dps: f32, time: f32) -> bool {
+    let replaces = current.1 <= 0. || dps > current.0;
+    if replaces {
         *current = (dps, time);
     }
+    replaces
 }
 
 impl Game {
@@ -286,7 +322,7 @@ impl Game {
             tier, mods, gold: 200, lives: 100, wave: 0, phase: Phase::Build,
             wardens: Vec::new(), enemies: Vec::new(), kills: 0, elite_kills: 0,
             effects: Vec::new(), zones: Vec::new(), minions: Vec::new(), blasts: Vec::new(), to_spawn: 0, spawn_in: 0., elite_next: false,
-            spawned: 0, seed: seed | 1, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false,
+            spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false,
         }
     }
 
@@ -417,23 +453,48 @@ impl Game {
         }
     }
 
-    fn hurt(&mut self, i: usize, amount: f32, chains: Chains, kind: Damage) {
+    fn credit(&mut self, by: Source, damage: f32, kills: u32) {
+        match self.stats.iter_mut().find(|s| s.by == by) {
+            Some(s) => {
+                s.damage += damage;
+                s.kills += kills;
+            }
+            None => self.stats.push(Stat { by, damage, kills }),
+        }
+    }
+
+    /// `parts` splits the credit by weight; the biggest share also takes the kill.
+    fn hurt(&mut self, i: usize, amount: f32, chains: Chains, kind: Damage, parts: &[(Source, f32)]) {
         let e = &mut self.enemies[i];
         if e.hp <= 0. {
             return;
         }
+        let before = e.hp;
         e.hp -= amount * (1. + e.hex_taken + if e.shock > 0. { 0.2 } else { 0. });
         e.chains = chains;
-        if e.hp <= 0. {
+        // Overkill doesn't count.
+        let dealt = before - e.hp.max(0.);
+        let killed = e.hp <= 0.;
+        let total: f32 = parts.iter().map(|p| p.1).sum();
+        let Some(&(top, _)) = parts.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else { return };
+        e.by = top;
+        for &(by, weight) in parts {
+            if weight > 0. {
+                self.credit(by, dealt * weight / total, u32::from(killed && by == top));
+            }
+        }
+        if killed {
             self.die(i, kind);
         }
     }
 
     /// Cull: finishes a wounded enemy. Bosses are immune.
-    fn cull(&mut self, i: usize, share: f32, kind: Damage) {
+    fn cull(&mut self, i: usize, share: f32, kind: Damage, by: Source) {
         let e = &mut self.enemies[i];
         if e.hp > 0. && e.boss.is_none() && e.hp < e.max_hp * share {
-            e.hp = 0.;
+            let left = std::mem::take(&mut e.hp);
+            e.by = by;
+            self.credit(by, left, 1);
             self.die(i, kind);
         }
     }
@@ -449,24 +510,24 @@ impl Game {
             self.elite_kills += 1;
         }
         let c = e.chains;
-        let mut queue = |what| self.blasts.push(Blast { x: e.x, y: e.y, delay: CHAIN_DELAY, what });
+        let mut queue = |what, by| self.blasts.push(Blast { x: e.x, y: e.y, delay: CHAIN_DELAY, what, by });
         if c.explode > 0. {
-            queue(Burst::Hurt { damage: e.max_hp * c.explode, kind, chains: c });
+            queue(Burst::Hurt { damage: e.max_hp * c.explode, kind, chains: c }, e.by);
         }
         if c.shatter && e.frozen > 0. {
-            queue(Burst::Hurt { damage: e.max_hp * 0.15, kind: Damage::Cold, chains: c });
+            queue(Burst::Hurt { damage: e.max_hp * 0.15, kind: Damage::Cold, chains: c }, e.by);
         }
         if c.proliferate && e.ignite.1 > 0. {
-            queue(Burst::Ignite(e.ignite.0, e.ignite.1 + 1.));
+            queue(Burst::Ignite(e.ignite.0, e.ignite.1 + 1.), e.ignite_by);
         }
         if c.bleed && e.bleed.1 > 0. {
-            queue(Burst::Bleed(e.bleed.0, e.bleed.1));
+            queue(Burst::Bleed(e.bleed.0, e.bleed.1), e.bleed_by);
         }
         if c.poison && e.poison.1 > 0. {
-            queue(Burst::Poison(e.poison.0, e.poison.1));
+            queue(Burst::Poison(e.poison.0, e.poison.1), e.poison_by);
         }
         if c.shock_jump && e.shock > 0. {
-            queue(Burst::Shock);
+            queue(Burst::Shock, e.by);
         }
         if self.has(MapMod::Mending) {
             for j in near(&self.enemies, (e.x, e.y), 0.5) {
@@ -477,7 +538,8 @@ impl Game {
     }
 
     /// A direct hit: mitigation, crit, then the damage type's ailment.
-    fn strike(&mut self, i: usize, a: &Attack, scale: f32, crit: f32) {
+    fn strike(&mut self, i: usize, a: &Attack, scale: f32, crit: f32, owner: u32) {
+        let by = Source { owner, skill: a.skill };
         let fire = if self.has(MapMod::Fireproof) && a.kind == Damage::Fire { 0.3 } else { 0. };
         let chance = roll(&mut self.seed);
         let freeze = roll(&mut self.seed) < 0.2;
@@ -497,8 +559,16 @@ impl Game {
         };
         let power = amount * (1. + a.ailment);
         match a.kind {
-            Damage::Physical => stronger(&mut e.bleed, power * 0.2, 4.),
-            Damage::Fire => stronger(&mut e.ignite, power * 0.3, 4.),
+            Damage::Physical => {
+                if stronger(&mut e.bleed, power * 0.2, 4.) {
+                    e.bleed_by = by;
+                }
+            }
+            Damage::Fire => {
+                if stronger(&mut e.ignite, power * 0.3, 4.) {
+                    e.ignite_by = by;
+                }
+            }
             Damage::Cold => {
                 // Without the pause, enough cold hits would hold an enemy for ever.
                 if freeze && e.thaw <= 0. {
@@ -506,7 +576,11 @@ impl Game {
                 }
             }
             Damage::Lightning => e.shock = 3.,
-            Damage::Poison => e.poison = (e.poison.0 * f32::from(e.poison.1 > 0.) + power * 0.1, 3.),
+            Damage::Poison => {
+                // Stacks are credited to whoever added the latest.
+                e.poison = (e.poison.0 * f32::from(e.poison.1 > 0.) + power * 0.1, 3.);
+                e.poison_by = by;
+            }
         }
         if a.slow > 0. {
             e.slow = e.slow.max(a.slow);
@@ -523,9 +597,9 @@ impl Game {
                 (e.x, e.y) = point_at(self.layout, e.distance);
             }
         }
-        self.hurt(i, amount, a.chains, a.kind);
+        self.hurt(i, amount, a.chains, a.kind, &[(by, 1.)]);
         if a.cull > 0. {
-            self.cull(i, a.cull, a.kind);
+            self.cull(i, a.cull, a.kind, by);
         }
     }
 
@@ -592,7 +666,7 @@ impl Game {
                 Shape::Aura(_) | Shape::Curse(_) | Shape::Zone(..) | Shape::Summon(_) => Vec::new(),
             };
             for i in victims {
-                self.strike(i, a, scale, crit);
+                self.strike(i, a, scale, crit, owner);
             }
             self.effects.push(Effect::Shot { kind: a.kind, from, to });
             // Burst hits everything once, whatever the projectile count.
@@ -660,7 +734,7 @@ impl Game {
             if z.tick <= 0. {
                 z.tick += TICK;
                 for i in near(&self.enemies, (z.x, z.y), z.radius) {
-                    self.strike(i, &z.attack, z.scale, z.crit);
+                    self.strike(i, &z.attack, z.scale, z.crit, z.owner);
                 }
             }
         }
@@ -680,7 +754,7 @@ impl Game {
                 // Attack speed quickens the swings too.
                 m.tick = TICK * (SKILLS[m.attack.skill].rate / m.attack.rate).min(1.5);
                 for &i in foes.iter().take(3) {
-                    self.strike(i, &m.attack, m.scale, m.crit);
+                    self.strike(i, &m.attack, m.scale, m.crit, m.owner);
                 }
             }
         }
@@ -693,6 +767,7 @@ impl Game {
         if self.phase != Phase::Wave {
             return;
         }
+        self.time += dt;
 
         self.spawn_in -= dt;
         while self.to_spawn > 0 && self.spawn_in <= 0. {
@@ -714,9 +789,12 @@ impl Game {
             let e = &mut self.enemies[i];
             let mut dot = 0.;
             let mut kind = Damage::Physical;
-            for (effect, k) in [(&mut e.bleed, Damage::Physical), (&mut e.ignite, Damage::Fire), (&mut e.poison, Damage::Poison)] {
+            let mut parts = [(Source::default(), 0.); 3];
+            let effects = [(&mut e.bleed, e.bleed_by, Damage::Physical), (&mut e.ignite, e.ignite_by, Damage::Fire), (&mut e.poison, e.poison_by, Damage::Poison)];
+            for (n, (effect, by, k)) in effects.into_iter().enumerate() {
                 if effect.1 > 0. {
                     dot += effect.0 * dt;
+                    parts[n] = (by, effect.0 * dt);
                     effect.1 -= dt;
                     kind = k;
                 }
@@ -724,7 +802,7 @@ impl Game {
             e.shock -= dt;
             if dot > 0. {
                 let chains = e.chains;
-                self.hurt(i, dot, chains, kind);
+                self.hurt(i, dot, chains, kind, &parts);
             }
         }
 
@@ -764,6 +842,7 @@ impl Game {
             if e.distance >= end {
                 // A pinnacle boss that gets through ends the attempt.
                 let cost = if boss && pinnacle { self.lives } else if boss { 25 } else if e.elite { 10 } else { 1 };
+                self.leaked += cost.min(self.lives);
                 self.lives = self.lives.saturating_sub(cost);
             }
         }
@@ -818,15 +897,23 @@ impl Game {
             };
             for i in victims {
                 match b.what {
-                    Burst::Hurt { damage, chains, .. } => self.hurt(i, damage, chains, kind),
+                    Burst::Hurt { damage, chains, .. } => self.hurt(i, damage, chains, kind, &[(b.by, 1.)]),
                     Burst::Ignite(dps, time) => {
                         self.enemies[i].chains.proliferate = true;
-                        stronger(&mut self.enemies[i].ignite, dps, time);
+                        if stronger(&mut self.enemies[i].ignite, dps, time) {
+                            self.enemies[i].ignite_by = b.by;
+                        }
                     }
-                    Burst::Bleed(dps, time) => stronger(&mut self.enemies[i].bleed, dps, time),
+                    Burst::Bleed(dps, time) => {
+                        if stronger(&mut self.enemies[i].bleed, dps, time) {
+                            self.enemies[i].bleed_by = b.by;
+                        }
+                    }
                     Burst::Poison(dps, time) => {
                         self.enemies[i].chains.poison = true;
-                        stronger(&mut self.enemies[i].poison, dps, time);
+                        if stronger(&mut self.enemies[i].poison, dps, time) {
+                            self.enemies[i].poison_by = b.by;
+                        }
                     }
                     Burst::Shock => self.enemies[i].shock = 3.,
                 }
