@@ -15,6 +15,12 @@ const SPEED: f32 = 1.5;
 const SPAWN: f32 = 0.08;
 const CHAIN_RADIUS: f32 = 1.5;
 const CHAIN_DELAY: f32 = 0.1;
+/// Out of every 10 monsters of a wave, this many (the last ones) belong to the map's family.
+const FAMILY_OF_TEN: u32 = 3;
+const RUNNER_SPEED: f32 = 1.6;
+const RUNNER_LIFE: f32 = 0.6;
+/// Share of its parent's life that each half of a splitter has.
+const CHILD_LIFE: f32 = 0.4;
 
 /// Which on-death effects a Warden's hits leave behind.
 #[derive(Clone, Copy, Default, Serialize, Deserialize, Debug)]
@@ -141,6 +147,11 @@ pub struct Enemy {
     /// Sideways offset on the road, so a pack reads as a crowd. Drawing only.
     #[serde(default)]
     pub lane: f32,
+    #[serde(default)]
+    pub family: Option<Family>,
+    /// Half of a splitter: worth no gold, XP or loot.
+    #[serde(default)]
+    pub child: bool,
 }
 
 /// Ground left by a Zone skill. Both it and minions vanish when the wave ends.
@@ -200,7 +211,7 @@ struct Blast {
 pub enum Effect {
     Shot { kind: Damage, from: (f32, f32), to: (f32, f32) },
     Blast { kind: Damage, at: (f32, f32) },
-    Death { at: (f32, f32), elite: bool, boss: bool },
+    Death { at: (f32, f32), elite: bool, boss: bool, child: bool },
 }
 
 #[derive(PartialEq, Eq, Debug, Clone, Copy, Serialize, Deserialize)]
@@ -261,6 +272,8 @@ pub struct Game {
     /// The spots of this run that have special terrain.
     #[serde(default)]
     pub terrains: Vec<(usize, Terrain)>,
+    #[serde(default)]
+    pub family: Option<Family>,
     seed: u64,
 }
 
@@ -325,7 +338,7 @@ impl Game {
             tier, mods, gold: 200, lives: 100, wave: 0, phase: Phase::Build,
             wardens: Vec::new(), enemies: Vec::new(), kills: 0, elite_kills: 0,
             effects: Vec::new(), zones: Vec::new(), minions: Vec::new(), blasts: Vec::new(), to_spawn: 0, spawn_in: 0., elite_next: false,
-            terrains: Vec::new(), spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false,
+            terrains: Vec::new(), spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false, family: None,
         }
     }
 
@@ -336,7 +349,12 @@ impl Game {
     /// What the next wave holds, so it can be planned for.
     pub fn next_wave(&self) -> String {
         let wave = self.wave + 1;
-        let mut parts = vec![format!("{} monsters", self.wave_size(wave))];
+        let size = self.wave_size(wave);
+        let mut parts = vec![format!("{size} monsters")];
+        if let Some(family) = self.family {
+            let count = size / 10 * FAMILY_OF_TEN + (size % 10).saturating_sub(10 - FAMILY_OF_TEN);
+            parts[0] += &format!(" ({count} {})", family.name());
+        }
         if wave.is_multiple_of(5) {
             parts.push("a tough elite".into());
         }
@@ -430,13 +448,17 @@ impl Game {
     }
 
     pub fn spawn(&mut self, along: f32, hp: f32, elite: bool) -> &mut Enemy {
-        let (x, y) = point_at(self.layout, along);
         let hp = if self.has(MapMod::Sturdy) { hp * 1.4 } else { hp };
         let armour = if self.has(MapMod::Armoured) { 40. } else { 0. } + if elite { 50. } else { 0. };
         let resist = if elite { 0.2 } else { 0. };
+        self.add(Enemy { distance: along, hp, max_hp: hp, elite, armour, resist, stun_in: 3., ..Default::default() })
+    }
+
+    fn add(&mut self, mut enemy: Enemy) -> &mut Enemy {
         self.spawned = self.spawned.wrapping_add(1);
-        let lane = (self.spawned as f32 * 0.618).fract() - 0.5;
-        self.enemies.push(Enemy { lane, distance: along, x, y, hp, max_hp: hp, elite, armour, resist, stun_in: 3., ..Default::default() });
+        enemy.lane = (self.spawned as f32 * 0.618).fract() - 0.5;
+        (enemy.x, enemy.y) = point_at(self.layout, enemy.distance);
+        self.enemies.push(enemy);
         self.enemies.last_mut().unwrap()
     }
 
@@ -519,9 +541,11 @@ impl Game {
 
     fn die(&mut self, i: usize, kind: Damage) {
         let e = self.enemies[i].clone();
-        self.effects.push(Effect::Death { at: (e.x, e.y), elite: e.elite && e.boss.is_none(), boss: e.boss.is_some() });
-        self.gold += 1;
-        self.kills += 1;
+        self.effects.push(Effect::Death { at: (e.x, e.y), elite: e.elite && e.boss.is_none(), boss: e.boss.is_some(), child: e.child });
+        if !e.child {
+            self.gold += 1;
+            self.kills += 1;
+        }
         if e.boss.is_some() {
             self.boss_kills += 1;
         } else if e.elite {
@@ -551,6 +575,12 @@ impl Game {
             for j in near(&self.enemies, (e.x, e.y), 0.5) {
                 let other = &mut self.enemies[j];
                 other.hp = (other.hp + other.max_hp * 0.02).min(other.max_hp);
+            }
+        }
+        if e.family == Some(Family::Splitters) {
+            for back in [0., 0.3] {
+                let hp = e.max_hp * CHILD_LIFE;
+                self.add(Enemy { child: true, distance: (e.distance - back).max(0.), hp, max_hp: hp, armour: e.armour, ..Default::default() });
             }
         }
     }
@@ -789,7 +819,10 @@ impl Game {
 
         self.spawn_in -= dt;
         while self.to_spawn > 0 && self.spawn_in <= 0. {
-            self.spawn(0., self.life(), false);
+            let n = self.wave_size(self.wave) - self.to_spawn;
+            let family = self.family.filter(|_| n % 10 >= 10 - FAMILY_OF_TEN);
+            let life = if family == Some(Family::Runners) { RUNNER_LIFE } else { 1. };
+            self.spawn(0., self.life() * life, false).family = family;
             self.to_spawn -= 1;
             self.spawn_in += SPAWN;
         }
@@ -840,7 +873,8 @@ impl Game {
                 slow = slow.min(0.3);
             }
             if boss || e.frozen <= 0. {
-                e.distance += SPEED * if boss { 0.6 } else { 1. } * (1. - slow) * dt;
+                let pace = if boss { 0.6 } else if e.family == Some(Family::Runners) { RUNNER_SPEED } else { 1. };
+                e.distance += SPEED * pace * (1. - slow) * dt;
             }
             e.frozen -= dt;
             e.thaw -= dt;

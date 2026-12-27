@@ -388,11 +388,14 @@ pub struct Map {
     pub mods: Vec<MapMod>,
     #[serde(default)]
     pub kind: MapKind,
+    #[serde(default)]
+    pub family: Option<Family>,
 }
 
 impl Map {
     pub fn text(&self) -> String {
-        let mods: Vec<_> = self.mods.iter().map(|m| m.name()).collect();
+        let mut mods: Vec<_> = self.mods.iter().map(|m| m.name()).collect();
+        mods.extend(self.family.map(Family::name));
         let name = match self.kind {
             MapKind::Pinnacle(i) => format!("Pinnacle: {}", LAYOUTS[NORMAL_LAYOUTS + i as usize].name),
             _ => format!("Tier {}", self.tier),
@@ -783,9 +786,12 @@ impl Profile {
         let map = match i {
             Some(i) if i < self.maps.len() => self.maps.remove(i),
             Some(_) => return false,
-            None => Map { tier: 1, mods: Vec::new(), kind: MapKind::Normal },
+            None => Map { tier: 1, mods: Vec::new(), kind: MapKind::Normal, family: None },
         };
         self.begin(map.tier, map.mods, map.kind);
+        if let Some(game) = &mut self.run {
+            game.family = map.family;
+        }
         true
     }
 
@@ -848,7 +854,7 @@ impl Profile {
         }
         game.step(dt);
         let deaths: Vec<_> = game.effects.iter().filter_map(|e| match *e {
-            Effect::Death { at, elite, boss } => Some((at, elite, boss)),
+            Effect::Death { at, elite, boss, child: false } => Some((at, elite, boss)),
             _ => None,
         }).collect();
         let done = game.phase != Phase::Wave;
@@ -1052,7 +1058,7 @@ impl Profile {
         }
         if tier >= 16 && kind == MapKind::Normal && self.chance(0.15) {
             let which = self.random(3) as u8;
-            self.fall(at, Loot::Map(Map { tier: 30, mods: Vec::new(), kind: MapKind::Pinnacle(which) }));
+            self.fall(at, Loot::Map(Map { tier: 30, mods: Vec::new(), kind: MapKind::Pinnacle(which), family: None }));
         }
     }
 
@@ -1089,7 +1095,8 @@ impl Profile {
                 mods.push(m);
             }
         }
-        Map { tier, mods, kind: MapKind::Normal }
+        let family = [None, Some(Family::Runners), Some(Family::Splitters)][self.random(3)];
+        Map { tier, mods, kind: MapKind::Normal, family }
     }
 
     pub(crate) fn unique(&mut self, unique: usize, tier: u32) -> Item {

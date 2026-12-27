@@ -13,6 +13,7 @@ Monsters walk a fixed path toward your gate; Wardens placed beside it attack on 
 6. The player starts the next wave; there is no timer. Game speed can be set from 1x to 10x, at any time, without changing outcomes.
 7. Clearing wave 20 wins the map; [maps](../maps/design.md) owns tiers, rewards and penalties.
 8. Enemies ignore Wardens, except some elites and bosses that stun or weaken them.
+9. A [map](../maps/design.md) may have one family, 3 of every 10 monsters of a wave. Runners are faster and frailer. Splitters leave two halves when they die; a half costs 1 life if it gets through, gives no gold, XP or loot, is not a kill for rewards and does not split again. Halves explode in proportion to their own life. Elites and bosses have no family.
 
 ## Numbers
 All [ASSUMPTION], not playtested.
@@ -29,6 +30,9 @@ All [ASSUMPTION], not playtested.
 | Enemy speed | 1.5 | m/s | |
 | Spawn interval | 0.08 | s | Packs should overlap, not trickle |
 | Elites | 1 on every 5th wave, 40× HP | | |
+| Family share of a wave | 30 | % | Does the map's family change what you build? |
+| Runner speed / life | ×1.6 / ×0.6 | | Do runners leak more than the rest? |
+| Splitter half life | 40 | % of parent, each | Do halves leak with single-target builds? |
 
 ## Edge cases
 - Two enemies equally far along: attack the one with less HP.
@@ -42,3 +46,4 @@ All [ASSUMPTION], not playtested.
 - 2026-12-27: packed waves (count, HP, gold, lives), multi-hit base attacks, meters as unit.
 - 2026-12-27: no input in waves, poison, enemy debuffs; attack stats moved to skill gems, tier scaling to maps.
 - 2026-12-27: 1x–10x speed control; Warden cap confirmed.
+- 2026-12-27: runner and splitter families.
