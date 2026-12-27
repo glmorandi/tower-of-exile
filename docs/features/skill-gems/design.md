@@ -21,7 +21,19 @@ All [ASSUMPTION], not playtested.
 | Support slots unlock at Warden level | 1, 10, 25, 45, 70 | level | |
 | Gem max level | 20 | | |
 | Gem drop chance | 0.3 | % per kill | |
-| Gems | 25 droppable skills, 29 supports | | |
+| Gems | 25 droppable skills, 32 supports | | |
+
+## Trigger supports
+1. A trigger support takes the linked skill off its cooldown: it is cast only when its event happens, at the place of the event, with +50% damage.
+2. The skill's normal cooldown is the minimum time between casts. An event that arrives sooner is lost, so triggers can set each other off without looping.
+3. A Warden keeps at least one attack on cooldown (a path skill counts). Otherwise the first attack skill ignores its trigger support.
+4. Only the first trigger support on a skill counts.
+
+| Support | Event | What to watch in playtests |
+|---|---|---|
+| Cold Harvest | The Warden kills a frozen enemy | Is freezing common enough without a second Warden? |
+| Massacre | Every 10 enemies that die in reach | |
+| Last Stand | An enemy passes 75% of the path, anywhere on the map | Is global reach too strong for short-range skills? |
 
 ## Starting skills
 | Skill | Effect |
@@ -36,5 +48,6 @@ All [ASSUMPTION], not playtested.
 3. Knockback moves a non-boss enemy at most once every 2 s and 3 m in its life.
 
 ## History
+- 2026-12-27: trigger supports added.
 - 2026-12-27: ground, minion and knockback skills added.
 - 2026-12-27: designed.
