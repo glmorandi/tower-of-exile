@@ -131,7 +131,7 @@ fn equipping_respects_class_and_level() {
 #[test]
 fn a_map_is_consumed_and_abandoning_costs_a_tenth_of_level_progress() {
     let mut p = Profile::new(3);
-    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal }];
+    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal, family: None }];
     assert!(p.start_map(Some(0)));
     assert!(p.maps.is_empty());
     p.place(0, 4);
@@ -168,7 +168,7 @@ fn a_new_player_can_win_the_free_map() {
 #[test]
 fn a_new_warband_cannot_skip_to_tier_8() {
     let mut p = Profile::new(1);
-    p.maps = vec![Map { tier: 8, mods: vec![], kind: MapKind::Normal }];
+    p.maps = vec![Map { tier: 8, mods: vec![], kind: MapKind::Normal, family: None }];
     p.start_map(Some(0));
     assert_eq!(play(&mut p), Phase::Lost);
 }
@@ -380,7 +380,7 @@ fn the_endless_map_costs_a_key_and_no_experience() {
 #[test]
 fn winning_a_pinnacle_map_gives_its_own_unique() {
     let mut p = Profile::new(3);
-    p.maps = vec![Map { tier: 30, mods: vec![], kind: MapKind::Pinnacle(1) }];
+    p.maps = vec![Map { tier: 30, mods: vec![], kind: MapKind::Pinnacle(1), family: None }];
     p.start_map(Some(0));
     let g = p.run.as_mut().unwrap();
     // One absurdly strong Warden stands in for a finished build.
@@ -798,4 +798,106 @@ fn a_commander_rank_bought_before_the_tree_stays_open() {
     p.commander[2] = 1;
     assert!(p.buy_commander(2));
     assert!(!p.buy_commander(4), "an unbought node still needs the one above");
+}
+
+/// A tier 1 wave of one family, with nobody to stop it.
+fn family_wave(family: Family) -> Game {
+    let mut g = Game::new(1, vec![], 1);
+    g.family = Some(family);
+    g.start_wave();
+    for _ in 0..60 * 5 {
+        g.step(DT);
+    }
+    g
+}
+
+#[test]
+fn three_in_ten_of_a_wave_belong_to_the_maps_family_and_the_preview_says_so() {
+    let mut g = Game::new(1, vec![], 1);
+    g.family = Some(Family::Splitters);
+    assert_eq!(g.next_wave(), "60 monsters (18 splitters)");
+    let g = family_wave(Family::Splitters);
+    assert_eq!(g.enemies.len(), 60);
+    assert_eq!(g.enemies.iter().filter(|e| e.family == Some(Family::Splitters)).count(), 18);
+}
+
+#[test]
+fn runners_are_faster_and_frailer_than_the_rest_of_the_wave() {
+    let g = family_wave(Family::Runners);
+    let (runner, other) = (&g.enemies[7], &g.enemies[6]);
+    assert_eq!((runner.family, other.family), (Some(Family::Runners), None));
+    assert!(runner.max_hp < other.max_hp);
+    // Spawned a moment later, yet already ahead.
+    assert!(runner.distance > other.distance);
+}
+
+#[test]
+fn a_splitter_leaves_two_halves_that_each_cost_a_life_and_give_nothing() {
+    let mut g = Game::new(1, vec![], 1);
+    g.place(fighter(10), 0);
+    g.start_wave();
+    let (x, _) = g.spot(0);
+    g.step(DT);
+    g.enemies.clear();
+    let parent = g.spawn(x, 100., false);
+    (parent.hp, parent.family) = (0.1, Some(Family::Splitters));
+    let (gold, kills) = (g.gold, g.kills);
+    g.step(DT);
+    let halves: Vec<_> = g.enemies.iter().filter(|e| e.child).collect();
+    assert_eq!(halves.len(), 2);
+    assert!(halves.iter().all(|e| e.max_hp < 100. && e.family.is_none()));
+    assert_eq!((g.gold, g.kills), (gold + 1, kills + 1), "only the parent pays");
+
+    g.wardens.clear();
+    for e in g.enemies.iter_mut().filter(|e| e.child) {
+        e.distance = path_length(0) - 0.001;
+    }
+    let lives = g.lives;
+    g.step(DT);
+    assert_eq!(g.lives, lives - 2);
+}
+
+#[test]
+fn killing_the_halves_pays_nothing_and_they_do_not_split_again() {
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(10);
+    (f.attacks[0].damage, f.attacks[0].rate, f.attacks[0].range) = (1000., 30., 100.);
+    g.place(f, 0);
+    g.start_wave();
+    let (x, _) = g.spot(0);
+    g.step(DT);
+    g.enemies.clear();
+    g.spawn(x, 100., false).family = Some(Family::Splitters);
+    let (gold, kills) = (g.gold, g.kills);
+    let mut halves = 0;
+    for _ in 0..60 {
+        g.step(DT);
+        halves += g.effects.iter().filter(|e| matches!(e, Effect::Death { child: true, .. })).count();
+    }
+    assert_eq!(halves, 2, "both die, and leave no quarters");
+    assert!(!g.enemies.iter().any(|e| e.child));
+    // The wave is still arriving, so compare gold with kills instead of counting them.
+    assert_eq!(g.gold - gold, g.kills - kills);
+}
+
+#[test]
+fn only_maps_you_find_can_have_a_family() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    assert_eq!(p.run.as_ref().unwrap().family, None, "the free map");
+    p.leave_map();
+    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal, family: Some(Family::Runners) }];
+    p.start_map(Some(0));
+    assert_eq!(Profile::load(&p.save()).unwrap().run.unwrap().family, Some(Family::Runners));
+}
+
+#[test]
+fn a_save_from_before_families_still_loads() {
+    let mut p = Profile::new(3);
+    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal, family: None }];
+    p.start_map(None);
+    let old = p.save().replace(",\"family\":null", "");
+    assert!(!old.contains("family"));
+    let loaded = Profile::load(&old).expect("old save");
+    assert_eq!((loaded.maps[0].family, loaded.run.unwrap().family), (None, None));
 }

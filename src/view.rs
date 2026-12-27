@@ -109,7 +109,7 @@ impl Fx {
                 }
                 self.burst(world(at), damage_color(kind), 6, 3.);
             }
-            Effect::Death { at, elite, boss } => {
+            Effect::Death { at, elite, boss, .. } => {
                 if self.stains.len() >= MAX_STAINS {
                     self.stains.pop_front();
                 }

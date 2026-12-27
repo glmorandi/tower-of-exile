@@ -512,6 +512,29 @@ impl Boss {
     }
 }
 
+/// A pack with its own behaviour, at most one per map.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Family {
+    Runners,
+    Splitters,
+}
+
+impl Family {
+    pub fn name(self) -> &'static str {
+        match self {
+            Family::Runners => "runners",
+            Family::Splitters => "splitters",
+        }
+    }
+
+    pub fn warning(self) -> &'static str {
+        match self {
+            Family::Runners => "Runners: 3 in 10 monsters are fast and frail",
+            Family::Splitters => "Splitters: 3 in 10 monsters split in two when killed",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum MapMod {
     Packed,
