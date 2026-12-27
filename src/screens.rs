@@ -1,13 +1,13 @@
 //! The menus. A screen is rebuilt from scratch whenever something changes.
 use crate::craft::{COMPONENTS, ORBS, RECIPES, Recipe};
 use crate::data::*;
-use crate::meta::{GemKind, Item, Rarity, Slot};
+use crate::meta::{Item, Rarity, required_level};
 use crate::sim::Phase;
 use crate::art::Art;
+use crate::build_ui;
+use crate::ui::*;
 use crate::{Action, M, Screen, Session, color, rarity_color, world};
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::Button;
 
 const PAGE: usize = 6;
 
@@ -17,40 +17,6 @@ pub(crate) struct OnScreen;
 
 #[derive(Component)]
 pub(crate) struct Status;
-
-fn text(parent: &mut ChildSpawnerCommands, value: impl Into<String>) {
-    parent.spawn((Text::new(value), TextFont { font_size: FontSize::Px(15.), ..default() }));
-}
-
-const IDLE: Color = Color::srgb(0.21, 0.2, 0.27);
-const CHOSEN: Color = Color::srgb(0.52, 0.4, 0.1);
-const PANEL: Color = Color::srgba(0.12, 0.11, 0.16, 0.92);
-
-#[derive(Component)]
-pub(crate) struct Shade(Color);
-
-/// 44px is the smallest comfortable touch target.
-fn button_node() -> Node {
-    Node { min_height: px(44), padding: px(10).horizontal(), column_gap: px(6), align_items: AlignItems::Center, border: px(1).all(), border_radius: BorderRadius::all(px(6)), ..default() }
-}
-
-fn button(parent: &mut ChildSpawnerCommands, label: impl Into<String>, action: Action, chosen: bool) {
-    let shade = if chosen { CHOSEN } else { IDLE };
-    parent
-        .spawn((action, Button, Hovered::default(), Shade(shade), button_node(), BackgroundColor(shade), BorderColor::all(Color::srgb(0.4, 0.37, 0.48))))
-        .with_child((Text::new(label), TextFont { font_size: FontSize::Px(15.), ..default() }));
-}
-
-/// Lightens the button under the pointer.
-pub(crate) fn hover(mut buttons: Query<(&Hovered, &Shade, &mut BackgroundColor), Changed<Hovered>>) {
-    for (hovered, shade, mut background) in &mut buttons {
-        background.0 = if hovered.0 { shade.0.mix(&Color::WHITE, 0.15) } else { shade.0 };
-    }
-}
-
-fn icon(parent: &mut ChildSpawnerCommands, image: Handle<Image>, size: f32) {
-    parent.spawn((ImageNode::new(image), Node { width: px(size), height: px(size), ..default() }));
-}
 
 /// An item as a card: its picture, its name in the rarity colour, what it does.
 fn item_card(parent: &mut ChildSpawnerCommands, art: &Art, item: &Item) {
@@ -62,38 +28,6 @@ fn item_card(parent: &mut ChildSpawnerCommands, art: &Art, item: &Item) {
             c.spawn((Text::new(item.details()), TextFont { font_size: FontSize::Px(13.), ..default() }, TextColor(Color::srgb(0.75, 0.75, 0.78))));
         });
     });
-}
-
-fn row(parent: &mut ChildSpawnerCommands, fill: impl FnOnce(&mut ChildSpawnerCommands)) {
-    parent
-        .spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(6), row_gap: px(6), align_items: AlignItems::Center, ..default() })
-        .with_children(fill);
-}
-
-/// Text that wraps beside the buttons of its row instead of dropping below them.
-fn prose(parent: &mut ChildSpawnerCommands, value: impl Into<String>) {
-    let node = Node { flex_basis: px(300), flex_grow: 1., ..default() };
-    parent.spawn((Text::new(value), TextFont { font_size: FontSize::Px(15.), ..default() }, node));
-}
-
-/// Shows one page of a list, with arrows when there is more.
-fn paged(parent: &mut ChildSpawnerCommands, page: usize, len: usize, size: usize, mut line: impl FnMut(&mut ChildSpawnerCommands, usize)) {
-    let pages = len.div_ceil(size).max(1);
-    let page = page.min(pages - 1);
-    for i in (page * size..len).take(size) {
-        row(parent, |r| line(r, i));
-    }
-    if pages > 1 {
-        row(parent, |r| {
-            if page > 0 {
-                button(r, "< Previous", Action::Page(page - 1), false);
-            }
-            text(r, format!("page {}/{pages}", page + 1));
-            if page + 1 < pages {
-                button(r, "Next >", Action::Page(page + 1), false);
-            }
-        });
-    }
 }
 
 pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<Art>, old: Query<Entity, With<OnScreen>>) {
@@ -111,22 +45,30 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
 
     let root = Node {
         width: percent(100), height: percent(100), flex_direction: FlexDirection::Column,
-        row_gap: px(10), padding: px(8).all(),
-        justify_content: if matches!(s.screen, Screen::Battle | Screen::Tree) { JustifyContent::SpaceBetween } else { JustifyContent::FlexStart },
+        row_gap: px(10), padding: px(8).all(), overflow: Overflow::clip(),
+        justify_content: match s.screen {
+            Screen::Battle | Screen::Tree => JustifyContent::SpaceBetween,
+            Screen::Title => JustifyContent::Center,
+            _ => JustifyContent::FlexStart,
+        },
         ..default()
     };
     commands.spawn((OnScreen, root)).with_children(|root| {
+        if s.screen == Screen::Title {
+            return title(root, &s, &art);
+        }
         let column = Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() };
         root.spawn(column.clone()).with_children(|top| header(top, &s, &art));
         root.spawn(column).with_children(|body| match s.screen {
+            Screen::Title => {}
             Screen::Maps => maps(body, &s),
             Screen::Roster => roster(body, &s, &art),
             Screen::Recruits => recruits(body, &s, &art),
             Screen::Stash => stash(body, &s, &art),
-            Screen::Gear => gear(body, &s, &art),
-            Screen::Gems => gems(body, &s),
-            Screen::Tree => tree(body, &s),
-            Screen::Spec => specs(body, &s),
+            Screen::Gear => build_ui::gear(body, &s, &art),
+            Screen::Gems => build_ui::gems(body, &s),
+            Screen::Tree => build_ui::tree(body, &s),
+            Screen::Spec => build_ui::specs(body, &s),
             Screen::Craft => craft(body, &s),
             Screen::Commander => commander(body, &s),
             Screen::Battle => battle(body, &s, &art),
@@ -134,30 +76,61 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
     });
 }
 
+/// The first thing a player sees: what the game is, and one button to get going.
+fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
+    let p = &s.profile;
+    let node = Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(16), ..default() };
+    ui.spawn(node).with_children(|c| {
+        label(c, "TOWER OF EXILE", 56., GOLD);
+        label(c, "Place exiled Wardens. Grow their builds. Hold the road.", 18., DIM);
+        row(c, |r| {
+            for class in [Class::Archer, Class::Pyromancer, Class::Iron, Class::Grave, Class::Trapper, Class::Storm] {
+                icon(r, art.warden(class), 72.);
+            }
+        });
+        let fresh = p.best_tier == 0 && p.run.is_none();
+        let start = if p.run.is_some() { "Return to the map" } else if fresh { "Start playing" } else { "Continue" };
+        tile(c, Action::Play, GO, GOLD, |b| label(b, format!("  {start}  (Enter)  "), 24., Color::WHITE));
+        if !fresh {
+            label(c, format!("Best tier {} | {} Wardens | {} coin", p.best_tier, p.roster.len(), p.coin), 15., DIM);
+        }
+        columns(c, |cols| {
+            for (head, body) in [("1. Pick a map", "Higher tiers hit harder and drop better loot."), ("2. Place Wardens", "Tap a spot on the road side, then start the wave."), ("3. Grow the build", "Gear, skill gems, passives and a second path.")] {
+                panel(cols, 220., EDGE, |card| {
+                    label(card, head, 16., GOLD);
+                    label(card, body, 14., DIM);
+                });
+            }
+        });
+        button(c, if p.muted { "Sound: off (M)" } else { "Sound: on (M)" }, Action::Mute, false);
+    });
+}
+
 fn header(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     let p = &s.profile;
+    let build = matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree | Screen::Spec);
     if s.screen != Screen::Battle {
         row(ui, |r| {
+            button(r, "Title", Action::Go(Screen::Title), false);
             let tabs = [(Screen::Maps, "Maps"), (Screen::Roster, "Wardens"), (Screen::Recruits, "Hire"), (Screen::Stash, "Stash"), (Screen::Commander, "Commander")];
-            for (screen, label) in tabs {
-                button(r, label, Action::Go(screen), s.screen == screen);
+            for (screen, value) in tabs {
+                button(r, value, Action::Go(screen), s.screen == screen);
             }
             if p.run.is_some() {
-                button(r, "Back to the map", Action::Go(Screen::Battle), false);
+                colored(r, "Back to the map (Esc)", Action::Go(Screen::Battle), GO);
             }
-            text(r, format!("Coin {} | Shards {} | Keys {} | Best tier {} | Endless wave {}", p.coin, p.shards, p.keys, p.best_tier, p.best_wave));
+            label(r, format!("Coin {} | Shards {} | Keys {} | Best tier {} | Endless wave {}", p.coin, p.shards, p.keys, p.best_tier, p.best_wave), 14., DIM);
         });
     }
-    ui.spawn((Status, Text::default(), TextFont { font_size: FontSize::Px(15.), ..default() }));
-    if matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree | Screen::Spec) {
-        let m = &p.roster[s.merc];
-        row(ui, |r| {
-            icon(r, art.warden(m.class), 44.);
-            text(r, format!("{} the {} | level {} ({} xp of {})", m.name, m.class.name(), m.level, m.xp, 200 * m.level));
-            for (screen, label) in [(Screen::Gear, "Gear"), (Screen::Gems, "Gems"), (Screen::Tree, "Passives"), (Screen::Spec, "Path")] {
-                button(r, label, Action::Go(screen), s.screen == screen);
-            }
-        });
+    let status = (Status, Text::default(), TextFont { font_size: FontSize::Px(15.), ..default() });
+    if s.screen == Screen::Battle {
+        let node = Node { align_self: AlignSelf::FlexStart, padding: px(8).all(), border_radius: BorderRadius::all(px(8)), ..default() };
+        ui.spawn((node, BackgroundColor(PANEL))).with_child(status);
+    } else {
+        ui.spawn(status);
+    }
+    if build {
+        build_ui::header(ui, s, art);
     }
 }
 
@@ -167,22 +140,59 @@ fn maps(ui: &mut ChildSpawnerCommands, s: &Session) {
         text(ui, "A map is open. Go back to it, or leave it from there.");
         return;
     }
-    text(ui, format!("Choose a map. It is used up when you start it. Orbs: {} reforge, {} augment.", p.orbs[0], p.orbs[1]));
-    row(ui, |r| {
-        button(r, "Free tier 1 map", Action::StartMap(None), false);
+    let best = p.roster.iter().map(|m| m.level).max().unwrap_or(1);
+    label(ui, format!("Choose a map. It is used up when you start it. Orbs: {} reforge, {} augment.", p.orbs[0], p.orbs[1]), 14., DIM);
+    columns(ui, |cols| {
+        panel(cols, 250., GOOD, |c| {
+            label(c, "Tier 1", 22., GOOD);
+            label(c, "Always free. No modifiers.", 14., DIM);
+            row(c, |r| colored(r, "Run", Action::StartMap(None), GO));
+        });
         if p.keys > 0 {
-            button(r, format!("Endless map (keys: {})", p.keys), Action::StartEndless, false);
+            panel(cols, 250., GOLD, |c| {
+                label(c, "Endless", 22., GOLD);
+                label(c, format!("Waves until you fall. Keys: {}. Best wave {}.", p.keys, p.best_wave), 14., DIM);
+                colored(c, "Run", Action::StartEndless, GO);
+            });
+        }
+        let page = s.page.min(p.maps.len().saturating_sub(1) / PAGE);
+        for (i, map) in p.maps.iter().enumerate().skip(page * PAGE).take(PAGE) {
+            let needs = required_level(map.tier);
+            let hard = needs > best;
+            panel(cols, 250., if hard { BAD } else { EDGE }, |c| {
+                let name = match map.kind {
+                    MapKind::Pinnacle(n) => format!("Pinnacle: {}", LAYOUTS[NORMAL_LAYOUTS + n as usize].name),
+                    _ => format!("Tier {}", map.tier),
+                };
+                label(c, name, 22., if map.kind == MapKind::Normal { Color::WHITE } else { GOLD });
+                label(c, format!("Gear level {needs}{}", if hard { ": above your Wardens" } else { "" }), 14., if hard { BAD } else { DIM });
+                for m in &map.mods {
+                    label(c, format!("- {}", m.name()), 14., Color::WHITE);
+                }
+                row(c, |r| {
+                    colored(r, "Run", Action::StartMap(Some(i)), GO);
+                    for (orb, name) in ORBS.iter().enumerate().take(2) {
+                        if p.orbs[orb] > 0 && map.kind == MapKind::Normal {
+                            button(r, *name, Action::MapOrb(i, orb), false);
+                        }
+                    }
+                });
+            });
         }
     });
-    paged(ui, s.page, p.maps.len(), PAGE, |r, i| {
-        button(r, "Run", Action::StartMap(Some(i)), false);
-        for (orb, name) in ORBS.iter().enumerate().take(2) {
-            if p.orbs[orb] > 0 && p.maps[i].kind == MapKind::Normal {
-                button(r, *name, Action::MapOrb(i, orb), false);
+    let pages = p.maps.len().div_ceil(PAGE);
+    if pages > 1 {
+        let page = s.page.min(pages - 1);
+        row(ui, |r| {
+            if page > 0 {
+                button(r, "< Previous", Action::Page(page - 1), false);
             }
-        }
-        text(r, p.maps[i].text());
-    });
+            text(r, format!("maps page {}/{pages}", page + 1));
+            if page + 1 < pages {
+                button(r, "Next >", Action::Page(page + 1), false);
+            }
+        });
+    }
 }
 
 fn describe(m: &crate::meta::Merc) -> String {
@@ -232,146 +242,6 @@ fn stash(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
         button(r, "Craft", Action::Craft(i), false);
         item_card(r, art, &p.stash[i]);
     });
-}
-
-fn gear(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
-    let p = &s.profile;
-    let m = &p.roster[s.merc];
-    for slot in Slot::ALL {
-        match &m.items[slot as usize] {
-            Some(item) => row(ui, |r| {
-                button(r, "Remove", Action::Unequip(slot as usize), false);
-                item_card(r, art, item);
-            }),
-            None => text(ui, format!("{slot:?}: empty")),
-        }
-    }
-    for a in m.fighter().attacks.iter().filter(|a| a.rate > 0.) {
-        text(ui, format!("{}: {:.1} damage, {:.2}/s, {:.1} m", SKILLS[a.skill].name, a.damage, a.rate, a.range));
-    }
-    text(ui, format!("Stash ({})", p.stash.len()));
-    // Only what this Warden can use.
-    let usable: Vec<usize> = (0..p.stash.len()).filter(|&i| p.stash[i].class.is_none_or(|c| c == m.class) && p.stash[i].level <= m.level).collect();
-    let mut usable = usable;
-    usable.sort_by_key(|&i| std::cmp::Reverse((p.stash[i].rarity, p.stash[i].level)));
-    paged(ui, s.page, usable.len(), 3, |r, n| {
-        button(r, "Equip", Action::Equip(usable[n]), false);
-        let item = &p.stash[usable[n]];
-        item_card(r, art, item);
-        match &m.items[item.slot as usize] {
-            Some(worn) => {
-                text(r, "replaces");
-                item_card(r, art, worn);
-            }
-            None => text(r, "fills an empty slot"),
-        }
-    });
-}
-
-fn gems(ui: &mut ChildSpawnerCommands, s: &Session) {
-    let p = &s.profile;
-    let m = &p.roster[s.merc];
-    for (n, slot) in m.slots.iter().enumerate() {
-        row(ui, |r| {
-            match slot.skill {
-                Some(g) => button(r, format!("{} x", g.name()), Action::Unsocket(n, None), true),
-                None => text(r, "no skill"),
-            }
-            for i in 0..slot.supports.len() {
-                match slot.supports[i] {
-                    Some(g) => button(r, format!("{} x", g.name()), Action::Unsocket(n, Some(i)), false),
-                    None if i < m.open_supports(n) => text(r, "[open]"),
-                    None => text(r, "[locked]"),
-                }
-            }
-        });
-    }
-    text(ui, format!("Gem bag ({}). A support only works on skills it fits.", p.gems.len()));
-    paged(ui, s.page, p.gems.len(), PAGE, |r, i| {
-        button(r, "Socket", Action::Socket(i), false);
-        button(r, "Salvage", Action::SalvageGem(i), false);
-        let fits = match p.gems[i].kind {
-            GemKind::Skill(k) => format!("{:?}", SKILLS[k].kind),
-            GemKind::Support(k) => {
-                                let skill = m.slots.iter().filter_map(|sl| sl.skill).any(|g| matches!(g.kind, GemKind::Skill(x) if m.fits(k, x)));
-                (if skill { "fits a skill here" } else { "fits no skill here" }).into()
-            }
-        };
-        text(r, format!("{} | {fits}", p.gems[i].name()));
-    });
-}
-
-fn mod_text(mods: &[Mod]) -> String {
-    let pct = |v: &f32| (v * 100.).round();
-    mods.iter()
-        .map(|m| match m {
-            Mod::Damage(v) => format!("+{}% damage", pct(v)),
-            Mod::Speed(v) => format!("+{}% speed", pct(v)),
-            Mod::Range(v) => format!("+{v:.1} m range"),
-            Mod::Area(v) => format!("+{}% area", pct(v)),
-            Mod::Pierce(n) => format!("pierce {n} more"),
-            Mod::Crit(v) => format!("+{}% crit chance", pct(v)),
-            Mod::CritDamage(v) => format!("+{}% crit damage", pct(v)),
-            Mod::Penetration(v) => format!("{}% penetration", pct(v)),
-            Mod::Slow(v) => format!("hits slow {}%", pct(v)),
-            Mod::AuraEffect(v) => format!("+{}% aura and curse effect", pct(v)),
-            Mod::Explode(v) => format!("kills explode for {}%", pct(v)),
-            Mod::Proliferate => "burning kills spread fire".into(),
-            Mod::Projectiles(n) => format!("+{n} projectile"),
-            Mod::Shatter => "frozen kills shatter".into(),
-            Mod::ShockJump => "shock jumps on kill".into(),
-            Mod::PoisonSpread => "poisoned kills spread poison".into(),
-            Mod::Ailment(v) => format!("+{}% ailment damage", pct(v)),
-            Mod::Cull(v) => format!("finishes foes below {}% life", pct(v)),
-            Mod::BleedSplash => "bleeding kills spread bleed".into(),
-            Mod::Knockback(v) => format!("hits knock back {v:.1} m"),
-            Mod::Duration(v) => format!("ground and minions last {}% longer", pct(v)),
-            Mod::Convert(to) => format!("damage becomes {to:?}"),
-            Mod::Flat(v) => format!("+{v:.0} damage"),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn tree(ui: &mut ChildSpawnerCommands, s: &Session) {
-    let m = &s.profile.roster[s.merc];
-    row(ui, |r| {
-        text(r, format!("{} points", m.points()));
-        if let Some(node) = s.node {
-            let name = notable(node).map_or("Node", |n| NOTABLES[n].0);
-            text(r, format!("{name}: {}", mod_text(node_mod(node))));
-            if m.can_take(node) {
-                button(r, "Take", Action::TakeNode, false);
-            }
-        } else {
-            text(r, "Tap a node. White ones can be taken.");
-        }
-        button(r, "Reset all", Action::Respec, false);
-        button(r, format!("Zoom {}x", s.zoom), Action::Zoom, s.zoom > 1);
-    });
-}
-
-fn specs(ui: &mut ChildSpawnerCommands, s: &Session) {
-    let m = &s.profile.roster[s.merc];
-    if m.level < SPEC_LEVEL {
-        text(ui, format!("A second path opens at level {SPEC_LEVEL}."));
-    }
-    for (i, spec) in SPECS.iter().enumerate().filter(|(_, sp)| sp.class == m.class) {
-        let chosen = m.spec == Some(i);
-        row(ui, |r| {
-            if m.level >= SPEC_LEVEL && !chosen {
-                button(r, "Choose", Action::ChooseSpec(i), false);
-            }
-            text(r, format!("{}{}: casts {}", spec.name, if chosen { " (chosen)" } else { "" }, SKILLS[spec.skill].name));
-        });
-        for (n, node) in spec.nodes.iter().enumerate() {
-            let mark = if chosen && n < m.spec_taken { "[x]" } else { "[ ]" };
-            text(ui, format!("    {mark} {}", mod_text(node)));
-        }
-        if chosen && m.spec_taken < 5 && m.points() > 0 {
-            row(ui, |r| button(r, format!("Take next ({} points)", m.points()), Action::SpecNode, false));
-        }
-    }
 }
 
 fn craft(ui: &mut ChildSpawnerCommands, s: &Session) {
@@ -430,42 +300,41 @@ fn battle(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     if matches!(game.phase, Phase::Won | Phase::Lost) {
         return results(ui, s, art, game.phase == Phase::Won);
     }
-    if let Some(m) = s.profile.roster.get(s.merc) {
-        let skills: Vec<String> = m.fighter().attacks.iter().map(|a| SKILLS[a.skill].blurb()).collect();
-        text(ui, format!("{}: {}", m.name, skills.join(" | ")));
-    }
-    row(ui, |r| {
-        // The roster can hold 20, so the bench is paged.
-        let len = s.profile.roster.len();
-        let page = s.page.min((len - 1) / PAGE);
-        for (i, m) in s.profile.roster.iter().enumerate().skip(page * PAGE).take(PAGE) {
-            let shade = if i == s.merc { CHOSEN } else { IDLE };
-            r.spawn((Action::Pick(i), Button, Hovered::default(), Shade(shade), button_node(), BackgroundColor(shade), BorderColor::all(color(m.class))))
-                .with_children(|b| {
+    panel(ui, 0., EDGE, |bar| {
+        if let Some(m) = s.profile.roster.get(s.merc) {
+            let skills: Vec<String> = m.fighter().attacks.iter().map(|a| SKILLS[a.skill].blurb()).collect();
+            label(bar, format!("{}: {}", m.name, skills.join(" | ")), 14., color(m.class));
+        }
+        row(bar, |r| {
+            // The roster can hold 20, so the bench is paged.
+            let len = s.profile.roster.len();
+            let page = s.page.min((len - 1) / PAGE);
+            for (i, m) in s.profile.roster.iter().enumerate().skip(page * PAGE).take(PAGE) {
+                let placed = game.wardens.iter().any(|w| w.fighter.id == m.id);
+                tile(r, Action::Pick(i), if i == s.merc { CHOSEN } else { IDLE }, color(m.class), |b| {
                     icon(b, art.warden(m.class), 36.);
-                    b.spawn((Text::new(format!("{}\n{}", m.name, m.class.name())), TextFont { font_size: FontSize::Px(13.), ..default() }));
+                    let key = ["Q", "W", "E", "R", "T", "Y"].get(i).copied().unwrap_or("-");
+                    label(b, format!("{} [{key}]\n{}", m.name, if placed { "on the field" } else { m.class.name() }), 13., if placed { GOOD } else { Color::WHITE });
                 });
-        }
-        if page > 0 {
-            button(r, "<", Action::Page(page - 1), false);
-        }
-        if (page + 1) * PAGE < len {
-            button(r, ">", Action::Page(page + 1), false);
-        }
-    });
-    row(ui, |r| {
-        match game.phase {
-            Phase::Build => {
-                button(r, "Start wave", Action::StartWave, false);
-                button(r, "Edit build", Action::Go(Screen::Gear), false);
-                button(r, "Leave map", Action::LeaveMap, false);
             }
-            _ => button(r, "Leave map", Action::LeaveMap, false),
-        }
-        button(r, "Slower", Action::Speed(-1), false);
-        button(r, "Faster", Action::Speed(1), false);
-        button(r, if s.profile.auto { "Auto waves: on" } else { "Auto waves: off" }, Action::Auto, s.profile.auto);
-        button(r, if s.profile.muted { "Sound: off" } else { "Sound: on" }, Action::Mute, false);
+            if page > 0 {
+                button(r, "<", Action::Page(page - 1), false);
+            }
+            if (page + 1) * PAGE < len {
+                button(r, ">", Action::Page(page + 1), false);
+            }
+        });
+        row(bar, |r| {
+            if game.phase == Phase::Build {
+                colored(r, "Start wave (Space)", Action::StartWave, GO);
+                button(r, "Edit build", Action::Open(s.merc), false);
+            }
+            button(r, "Slower", Action::Speed(-1), false);
+            button(r, "Faster", Action::Speed(1), false);
+            button(r, if s.profile.auto { "Auto waves: on" } else { "Auto waves: off" }, Action::Auto, s.profile.auto);
+            button(r, if s.profile.muted { "Sound: off" } else { "Sound: on" }, Action::Mute, false);
+            button(r, "Leave map", Action::LeaveMap, false);
+        });
     });
 }
 

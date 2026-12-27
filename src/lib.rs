@@ -1,5 +1,6 @@
 //! Bevy front end: draws the profile and the running map, and feeds them input.
 mod art;
+mod build_ui;
 pub mod craft;
 pub mod data;
 pub mod meta;
@@ -7,6 +8,7 @@ mod save;
 mod screens;
 mod sfx;
 pub mod sim;
+mod ui;
 mod view;
 
 use bevy::camera::ScalingMode;
@@ -25,6 +27,7 @@ const AUTO_DELAY: f32 = 4.;
 #[derive(Clone, Copy, PartialEq, Default)]
 pub(crate) enum Screen {
     #[default]
+    Title,
     Maps,
     Roster,
     Recruits,
@@ -45,6 +48,8 @@ pub(crate) struct Session {
     /// Selected Warden (index into the roster).
     pub merc: usize,
     pub page: usize,
+    /// Gear slot the stash is filtered to.
+    pub slot: Option<meta::Slot>,
     /// Selected passive node.
     pub node: Option<usize>,
     /// Stash item being crafted.
@@ -97,6 +102,9 @@ pub(crate) enum Action {
     Auto,
     /// Close a finished map and go straight to a screen.
     LeaveThen(Screen),
+    /// Leave the title screen.
+    Play,
+    Slot(Option<meta::Slot>),
 }
 
 #[bevy_main]
@@ -110,7 +118,6 @@ pub fn main() {
         }),
         None => new_profile(),
     };
-    let screen = if profile.run.is_some() { Screen::Battle } else { Screen::Maps };
     App::new()
         .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
             primary_window: Some(Window {
@@ -123,12 +130,12 @@ pub fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb(0.09, 0.09, 0.11)))
         .insert_resource(Session {
-            profile, screen, merc: 0, page: 0, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
+            profile, screen: Screen::Title, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
         })
         .init_resource::<view::Fx>()
         .add_observer(activate)
         .add_systems(Startup, (setup, art::load, sfx::load))
-        .add_systems(Update, (keys, pointer, advance, screens::rebuild, screens::refresh, screens::hover, look, view::draw, view::banner, draw_tree, sfx::play).chain())
+        .add_systems(Update, (keys, pointer, advance, screens::rebuild, screens::refresh, ui::hover, look, view::draw, view::banner, draw_tree, draw_spots, fit_ui, sfx::play).chain())
         .run();
 }
 
@@ -171,7 +178,8 @@ fn look(s: Res<Session>, camera: Single<(&mut Transform, &mut Projection), With<
 pub(crate) fn node_position(node: usize) -> Vec2 {
     let (ring, spoke) = (node / SPOKES, node % SPOKES);
     let angle = spoke as f32 / SPOKES as f32 * std::f32::consts::TAU;
-    (Vec2::from_angle(angle) * (1.2 + ring as f32 * 0.4) - Vec2::Y * 0.4) * M
+    // Sized and lowered to sit between the header and the panel under it.
+    (Vec2::from_angle(angle) * (1.0 + ring as f32 * 0.37) - Vec2::Y * 0.65) * M
 }
 
 pub(crate) fn color(class: Class) -> Color {
@@ -243,7 +251,19 @@ fn act(s: &mut Session, action: Action) {
         }
         Action::Go(_) => s.message = "Wait for the wave to end.".into(),
         Action::Page(page) => s.page = page,
-        Action::Pick(i) => s.merc = i,
+        Action::Pick(i) => {
+            s.merc = i;
+            s.node = None;
+            // The battle bench keeps its page; lists in the editor start over.
+            if s.screen != Screen::Battle {
+                s.page = 0;
+            }
+        }
+        Action::Play => {
+            s.screen = if p.run.is_some() { Screen::Battle } else { Screen::Maps };
+            s.page = 0;
+        }
+        Action::Slot(slot) => (s.slot, s.page) = (slot, 0),
         Action::Open(i) => {
             s.merc = i;
             s.screen = Screen::Gear;
@@ -374,6 +394,13 @@ fn keys(mut s: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>) {
     use KeyCode::*;
     if keys.just_pressed(KeyM) {
         act(&mut s, Action::Mute);
+    }
+    if s.screen == Screen::Title && keys.just_pressed(Enter) {
+        act(&mut s, Action::Play);
+    }
+    if keys.just_pressed(Escape) && !matches!(s.screen, Screen::Title | Screen::Battle) {
+        let back = if s.profile.run.is_some() { Screen::Battle } else { Screen::Maps };
+        act(&mut s, Action::Go(back));
     }
     if s.screen != Screen::Battle {
         return;
@@ -522,6 +549,34 @@ fn advance(mut commands: Commands, time: Res<Time>, mut s: ResMut<Session>, mut 
             s.pending = 0.;
             if !save::write(&s.profile.save()) {
                 s.message = "Could not save the game.".into();
+            }
+        }
+    }
+}
+
+/// Menus are laid out for 1200x800; smaller and larger windows scale them.
+fn fit_ui(window: Single<&Window>, mut scale: ResMut<UiScale>) {
+    let fit = (window.width() / 1200.).min(window.height() / 800.).clamp(0.6, 1.5);
+    if (scale.0 - fit).abs() > 0.01 {
+        scale.0 = fit;
+    }
+}
+
+/// Rings the free spots, and previews the chosen Warden's reach under the pointer.
+fn draw_spots(s: Res<Session>, window: Single<&Window>, camera: Single<(&Camera, &GlobalTransform)>, mut gizmos: Gizmos) {
+    let Some(game) = s.profile.run.as_ref().filter(|g| s.screen == Screen::Battle && g.phase == Phase::Build) else { return };
+    let Some(m) = s.profile.roster.get(s.merc) else { return };
+    let (camera, transform) = *camera;
+    let pointer = window.cursor_position().and_then(|p| camera.viewport_to_world_2d(transform, p).ok());
+    for (i, &spot) in LAYOUTS[game.layout].spots.iter().enumerate() {
+        if game.wardens.iter().any(|w| w.spot == i) {
+            continue;
+        }
+        let at = world(spot);
+        gizmos.circle_2d(at, 0.5 * M, color(m.class).with_alpha(0.7));
+        if pointer.is_some_and(|p| p.distance(at) <= 0.7 * M) {
+            for a in &m.fighter().attacks {
+                gizmos.circle_2d(at, a.range * M, color(m.class));
             }
         }
     }
