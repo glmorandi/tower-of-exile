@@ -48,7 +48,10 @@ pub(crate) fn button(parent: &mut ChildSpawnerCommands, value: impl Into<String>
 /// A button for an irreversible action: it turns red and asks before acting.
 pub(crate) fn guarded(parent: &mut ChildSpawnerCommands, value: &str, action: Action, confirm: Option<Action>) {
     if confirm == Some(action) {
-        colored(parent, format!("Confirm: {value}?"), action, DANGER);
+        // Measured as wrapped at some window sizes, which left the label off centre.
+        tile(parent, action, DANGER, EDGE, |b| {
+            b.spawn((Text::new(format!("Confirm: {value}?")), TextFont { font_size: FontSize::Px(15.), ..default() }, TextLayout::no_wrap()));
+        });
     } else {
         button(parent, value, action, false);
     }
