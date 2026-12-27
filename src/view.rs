@@ -5,6 +5,7 @@ use crate::meta::{Drop, Rarity, Slot};
 use crate::sim::{self, Effect, Game};
 use crate::{M, Screen, Session, color, damage_color, rarity_color, world};
 use bevy::prelude::*;
+use std::collections::VecDeque;
 
 /// A sprite that is reused from frame to frame.
 #[derive(Component)]
@@ -28,6 +29,12 @@ struct Shot {
     age: f32,
 }
 
+struct Stain {
+    at: Vec2,
+    size: f32,
+    left: f32,
+}
+
 struct Ground {
     at: Vec2,
     rarity: Option<Rarity>,
@@ -44,6 +51,7 @@ pub(crate) struct Fx {
     shots: Vec<Shot>,
     rings: Vec<(Vec2, Damage, f32)>,
     drops: Vec<Ground>,
+    stains: VecDeque<Stain>,
     shake: f32,
     flash: f32,
     time: f32,
@@ -54,6 +62,9 @@ const DROP_TIME: f32 = 8.;
 /// Weaker loot gives way first when the ground fills up.
 const MAX_DROPS: usize = 14;
 const MAX_SPARKS: usize = 600;
+const STAIN_TIME: f32 = 8.;
+/// The oldest remains go first.
+const MAX_STAINS: usize = 150;
 
 impl Fx {
     pub fn clear(&mut self, commands: &mut Commands) {
@@ -65,6 +76,7 @@ impl Fx {
         self.sparks.clear();
         self.shots.clear();
         self.rings.clear();
+        self.stains.clear();
         self.shake = 0.;
     }
 
@@ -98,6 +110,11 @@ impl Fx {
                 self.burst(world(at), damage_color(kind), 6, 3.);
             }
             Effect::Death { at, elite, boss } => {
+                if self.stains.len() >= MAX_STAINS {
+                    self.stains.pop_front();
+                }
+                let size = if boss { 2. } else if elite { 1.1 } else { 0.55 };
+                self.stains.push_back(Stain { at: world(at), size, left: STAIN_TIME });
                 let blood = Color::srgb(0.75, 0.12, 0.15);
                 if boss {
                     self.shake = 0.6;
@@ -160,6 +177,8 @@ impl Fx {
         self.shots.retain(|s| s.age < SHOT_TIME);
         self.rings.iter_mut().for_each(|r| r.2 -= dt);
         self.rings.retain(|r| r.2 > 0.);
+        self.stains.iter_mut().for_each(|s| s.left -= dt);
+        self.stains.retain(|s| s.left > 0.);
         for d in &mut self.drops {
             d.age += dt;
         }
@@ -242,6 +261,15 @@ fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
         if !taken {
             pad.tint = Color::srgba(0.8, 0.8, 0.85, 0.8);
         }
+    }
+
+    for stain in &fx.stains {
+        // Turned and nudged by where it fell, so a line of kills does not look stamped.
+        let turn = stain.at.x * 0.37 + stain.at.y * 0.91;
+        let at = stain.at + Vec2::from_angle(turn) * 0.15 * M;
+        let d = list.add(&art.splat, at, stain.size, 0.9);
+        d.angle = turn;
+        d.tint = Color::srgba(1., 1., 1., 0.6 * (stain.left / 3.).min(1.));
     }
 
     for z in &game.zones {
