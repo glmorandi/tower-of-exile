@@ -35,7 +35,7 @@ pick a map → place Wardens → waves → loot and XP → build and hire → ha
 | Feature | Status | Scope | Summary | Docs |
 |---|---|---|---|---|
 | Combat and waves | in progress | MVP | Fixed path and build spots, damage types, packed 20-wave maps, lives | [design](features/combat-waves/design.md) |
-| Mercenaries | in progress | MVP | Hire Wardens with rolled rarity, growth, traits and slots; 6 classes | [design](features/mercenaries/design.md) |
+| Mercenaries | in progress | MVP | Hire Wardens with rolled rarity, growth, traits and slots; 4 base classes | [design](features/mercenaries/design.md) |
 | Skill gems | in progress | MVP | Droppable skill and support gems, including auras and curses | [design](features/skill-gems/design.md) |
 | Passive tree | in progress | MVP | One shared tree, a different start per class | [design](features/skill-tree/design.md) |
 | Equipment | in progress | MVP | 5 slots, random affixes, drops from kills | [design](features/equipment/design.md) |
@@ -82,6 +82,7 @@ pick a map → place Wardens → waves → loot and XP → build and hire → ha
   - Build variety may collapse into one best combination. Compare builds at M3.
 
 ## Change log
+**0.9 (2026-12-27):** six classes became four base classes (Ranger, Mage, Warrior, Templar).
 **0.9:** Gravecaller, Trapper and Stormwarden classes; summon, ground and knockback skills; loot drops on the field; pixel art.
 **0.1 (2026-12-27):** first draft.
 **0.2 (2026-12-27):** persistence confirmed; packed maps; [chain reactions](features/chain-reactions/design.md) designed; engine and graphics pending.

@@ -83,7 +83,14 @@ Choices made while implementing the design on 2026-12-27 without asking. Change 
 A skill's own slow adds to other slows, up to 75%.
 52. A boss drops two items (one at least Rare) and an orb. Six new uniques. Every new item has a base type with a small built-in bonus that grows with tier.
 53. Enemy life is now also ×(1 + 0.1 × (tier − 1)), up to ×2.5; pinnacle life is ×1.1 (was ×1.5). Set against the automated player, to offset the new power.
-54. Pixel art is drawn from text in `src/art.rs`: original, no asset files, no sound.
+54. Pixel art is drawn from text in `src/art.rs`: original, with no asset files. Sound effects are synthesised at startup (`src/sfx.rs`).
+
+## Where the game differs from the design notes
+56. A full stash turns every new non-unique drop into shards; the design held magic and rare ones until the wave ended.
+57. Dropped maps have 0–3 modifiers and no rarity; only the Augment orb adds a fourth.
+58. Recruits are refreshed after a win or a loss, not after abandoning a map.
+59. Supports don't tell attacks from spells: both accept any skill that isn't an aura or a curse.
+60. A small passive node gives +0.1 m range, not +0.2 m.
 
 ## Not built
 55. Creative mode; hover tooltips; a save location on Android; Android and iOS packaging (no SDKs on this machine). Touch, Linux and Windows are untested.
