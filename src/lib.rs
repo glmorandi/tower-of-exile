@@ -8,6 +8,7 @@ mod save;
 mod screens;
 mod sfx;
 pub mod sim;
+mod stats_ui;
 mod ui;
 mod view;
 
@@ -58,6 +59,8 @@ pub(crate) struct Session {
     pub speed: u32,
     pub message: String,
     pub dirty: bool,
+    /// The statistics overlay is open over the map.
+    pub stats: bool,
     pending: f32,
     /// Sounds and a headline waiting to be shown.
     pub sounds: Vec<Sfx>,
@@ -105,6 +108,7 @@ pub(crate) enum Action {
     /// Leave the title screen.
     Play,
     Slot(Option<meta::Slot>),
+    Stats,
 }
 
 #[bevy_main]
@@ -130,12 +134,12 @@ pub fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb(0.09, 0.09, 0.11)))
         .insert_resource(Session {
-            profile, screen: Screen::Title, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
+            profile, screen: Screen::Title, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, stats: false, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
         })
         .init_resource::<view::Fx>()
         .add_observer(activate)
         .add_systems(Startup, (setup, art::load, sfx::load))
-        .add_systems(Update, (keys, pointer, advance, screens::rebuild, screens::refresh, ui::hover, look, view::draw, view::banner, draw_tree, draw_spots, fit_ui, sfx::play).chain())
+        .add_systems(Update, (keys, pointer, advance, screens::rebuild, screens::refresh, stats_ui::overlay, ui::hover, look, view::draw, view::banner, draw_tree, draw_spots, fit_ui, sfx::play).chain())
         .run();
 }
 
@@ -263,6 +267,7 @@ fn act(s: &mut Session, action: Action) {
             s.screen = if p.run.is_some() { Screen::Battle } else { Screen::Maps };
             s.page = 0;
         }
+        Action::Stats => s.stats = !s.stats,
         Action::Slot(slot) => (s.slot, s.page) = (slot, 0),
         Action::Open(i) => {
             s.merc = i;
@@ -398,6 +403,9 @@ fn keys(mut s: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>) {
     if s.screen == Screen::Title && keys.just_pressed(Enter) {
         act(&mut s, Action::Play);
     }
+    if s.screen == Screen::Battle && (keys.just_pressed(Tab) || (s.stats && keys.just_pressed(Escape))) {
+        act(&mut s, Action::Stats);
+    }
     if keys.just_pressed(Escape) && !matches!(s.screen, Screen::Title | Screen::Battle) {
         let back = if s.profile.run.is_some() { Screen::Battle } else { Screen::Maps };
         act(&mut s, Action::Go(back));
@@ -463,7 +471,8 @@ fn pointer(
     let (camera, transform) = *camera;
     let Ok(at) = camera.viewport_to_world_2d(transform, screen) else { return };
     match s.screen {
-        Screen::Battle => {
+        // The overlay hides the map, so taps must not reach it.
+        Screen::Battle if !s.stats => {
             let Some(layout) = s.profile.run.as_ref().map(|g| g.layout) else { return };
             if let Some(spot) = LAYOUTS[layout].spots.iter().position(|p| world(*p).distance(at) <= 0.7 * M) {
                 place(&mut s, spot);

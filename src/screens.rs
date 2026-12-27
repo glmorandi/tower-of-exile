@@ -333,6 +333,7 @@ fn battle(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
             button(r, "Faster", Action::Speed(1), false);
             button(r, if s.profile.auto { "Auto waves: on" } else { "Auto waves: off" }, Action::Auto, s.profile.auto);
             button(r, if s.profile.muted { "Sound: off" } else { "Sound: on" }, Action::Mute, false);
+            button(r, "Stats (Tab)", Action::Stats, s.stats);
             button(r, "Leave map", Action::LeaveMap, false);
         });
     });
@@ -358,6 +359,7 @@ fn results(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art, won: bool) {
         }
         row(p, |r| {
             button(r, "Continue", Action::LeaveMap, true);
+            button(r, "Stats (Tab)", Action::Stats, s.stats);
             if !t.items.is_empty() {
                 button(r, "Open stash", Action::LeaveThen(Screen::Stash), false);
             }
