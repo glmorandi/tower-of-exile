@@ -94,3 +94,6 @@ A skill's own slow adds to other slows, up to 75%.
 
 ## Not built
 55. Creative mode; hover tooltips; a save location on Android; Android and iOS packaging (no SDKs on this machine). Touch, Linux and Windows are untested.
+
+## Terrain
+61. Each map marks two spots. Watchtower: +1 m range, −25% attack speed. Shrine: +50% aura and curse effect, −25% damage. Crypt: kills explode for 15%, −0.75 m range. Pinnacle and endless maps have terrain too; runs saved before it have none.

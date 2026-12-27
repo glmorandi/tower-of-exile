@@ -35,6 +35,7 @@ pick a map → place Wardens → waves → loot and XP → build and hire → ha
 | Feature | Status | Scope | Summary | Docs |
 |---|---|---|---|---|
 | Combat and waves | in progress | MVP | Fixed path and build spots, damage types, packed 20-wave maps, lives | [design](features/combat-waves/design.md) |
+| Terrain | in progress | later | Two build spots per map give one thing and take another | [design](features/terrain/design.md) |
 | Mercenaries | in progress | MVP | Hire Wardens with rolled rarity, growth, traits and slots; 4 base classes | [design](features/mercenaries/design.md) |
 | Skill gems | in progress | MVP | Droppable skill and support gems, including auras and curses | [design](features/skill-gems/design.md) |
 | Passive tree | in progress | MVP | One shared tree, a different start per class | [design](features/skill-tree/design.md) |
