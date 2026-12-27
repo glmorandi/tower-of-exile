@@ -98,6 +98,10 @@ fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
         let fresh = p.best_tier == 0 && p.run.is_none();
         let start = if p.run.is_some() { "Return to the map" } else if fresh { "Start playing" } else { "Continue" };
         tile(c, Action::Play, GO, GOLD, |b| label(b, format!("  {start}  (Enter)  "), 24., Color::WHITE));
+        // A save that could not be loaded is reported before Play clears the message.
+        if !s.message.is_empty() {
+            label(c, s.message.clone(), 16., BAD);
+        }
         if !fresh {
             label(c, format!("Best tier {} | {} Wardens | {} coin", p.best_tier, p.roster.len(), p.coin), 15., DIM);
         }
