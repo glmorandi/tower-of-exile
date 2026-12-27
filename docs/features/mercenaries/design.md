@@ -17,7 +17,7 @@ All [ASSUMPTION], not playtested.
 
 | Name | Value | Unit | What to watch in playtests |
 |---|---|---|---|
-| Starting mercenaries | 6, one per class | | |
+| Starting mercenaries | 4, one per class | | |
 | Roster limit | 20 | mercenaries | |
 | Hire cost: common / rare / elite | 100 / 500 / 2000 | coin | |
 | Traits: common / rare / elite | 1 / 2 / 3 | traits | |
@@ -27,17 +27,18 @@ All [ASSUMPTION], not playtested.
 | XP per kill / elite | 1 × map tier / 50 × map tier | XP | |
 
 ## Classes
-| Class | Role | Starting skill |
-|---|---|---|
-| Archer | long range, pierce | Volley |
-| Pyromancer | splash, ignite | Fireball |
-| Warden of Iron | short range, hits all, slows | Cleave |
-| Gravecaller | minions that march up the path | Raise Skeleton |
-| Trapper | ground that keeps hurting | Caltrops |
-| Stormwarden | hits everything near, knocks back | Thunder Clap |
+| Class | Attribute (theme, not a stat) | Core identity | Starting skill |
+|---|---|---|---|
+| Ranger | Dexterity | precision, agility, ranged combat | Volley |
+| Mage | Intelligence | magic and supernatural forces | Fireball |
+| Warrior | Strength | physical power and martial prowess | Cleave |
+| Templar | Faith | divine power and spiritual conviction | Thunder Clap |
+
+Base classes are broad on purpose: their Ascendancies are the [specialization paths](../specializations/design.md).
 
 ## Open questions
 - [ASSUMPTION] Example traits: "Pyromaniac: +40% fire damage, −20% range"; "Veteran: +10% XP".
 
 ## History
 - 2026-12-27: designed.
+- 2026-12-27: six classes became four base classes; Gravecaller and Trapper were removed.

@@ -40,7 +40,7 @@ The chain column applies only when a passive, gem or item grants it.
 ## Sources
 | Source | Grants |
 |---|---|
-| Pyromancer passive notable | fire proliferation |
+| Mage passive notable | fire proliferation |
 | Ring or relic affix | explosion, 10–20% |
 | Support gems | spread or explode on the linked skill |
 | Uniques (later) | bigger radius or damage |

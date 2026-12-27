@@ -75,7 +75,7 @@ Choices made while implementing the design on 2026-12-27 without asking. Change 
 46. Area bonuses widen the reach of burst skills; pierce adds jumps to jumping skills.
 
 ## New classes, skills, drops and graphics
-47. Three more classes: Gravecaller (minions), Trapper (ground that keeps hurting), Stormwarden (knockback). A new game starts with all six; old saves gain the three, two levels below the best Warden.
+47. Four base classes: Ranger, Mage, Warrior, Templar (formerly Archer, Pyromancer, Warden of Iron, Stormwarden). Templar keeps the lightning kit. Saved Gravecallers become Mages and Trappers become Rangers, keeping level and gear with points refunded.
 48. Minions rise just ahead of the leading enemy, walk back up the road, hit up to 3 enemies once a second and last 5 s. Enemies walk past them.
 49. Ground strikes once a second. It and minions vanish when the wave ends; at most 16 patches per Warden; the oldest gives way.
 50. Knockback moves a non-boss at most once every 2 s and 3 m in its life. A thawed enemy cannot freeze again for 2 s.

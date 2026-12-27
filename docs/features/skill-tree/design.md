@@ -23,9 +23,9 @@ Example notables:
 
 | Near | Notables |
 |---|---|
-| Archer | pierce 3 more enemies; +1.5 m range; crits deal 200% |
-| Pyromancer | fire proliferation; +30% area |
-| Warden of Iron | slows also reduce armour; auras +25% effect |
+| Ranger | pierce 3 more enemies; +1.5 m range; crits deal 200% |
+| Mage | fire proliferation; +30% area |
+| Warrior | slows also reduce armour; auras +25% effect |
 
 ## Edge cases
 - Range bonuses apply at once to the placement preview.
