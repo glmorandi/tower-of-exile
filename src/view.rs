@@ -1,5 +1,5 @@
 //! The battlefield: sprites rebuilt each frame from a pool, plus sparks, shots and dropped loot.
-use crate::art::Art;
+use crate::art::{self, Art};
 use crate::data::*;
 use crate::meta::{Drop, Rarity, Slot};
 use crate::sim::{self, Effect, Game};
@@ -201,12 +201,7 @@ fn scenery(list: &mut List, art: &Art, layout: usize) {
         for x in -5..21 {
             let h = ((x * 73 + y * 151 + layout as i32 * 37 + 1009) as u32).wrapping_mul(2_654_435_761) >> 16;
             let at = (x as f32 + (h % 7) as f32 * 0.1, y as f32 + (h % 5) as f32 * 0.14);
-            let clear = map.path.windows(2).all(|s| {
-                let (a, b) = (Vec2::from(s[0]), Vec2::from(s[1]));
-                let p = Vec2::from(at);
-                let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0., 1.);
-                p.distance(a + (b - a) * t) > 1.
-            }) && map.spots.iter().all(|&s| sim::distance(s, at) > 1.);
+            let clear = art::road_distance(layout, at.into()) > 1. && map.spots.iter().all(|&s| sim::distance(s, at) > 1.);
             if h.is_multiple_of(4) && clear {
                 let kind = (h / 4 % 4) as usize;
                 let size = [0.7, 1.0, 0.55, 0.6][kind];
@@ -217,21 +212,9 @@ fn scenery(list: &mut List, art: &Art, layout: usize) {
 }
 
 fn terrain(list: &mut List, art: &Art, game: &Game) {
-    // Ground tiles two metres wide, well past the map on all sides.
-    for y in -2..8 {
-        for x in -4..12 {
-            list.add(&art.ground, world((x as f32 * 2. + 1., y as f32 * 2. + 1.)), 2., 0.);
-        }
-    }
+    let field = list.add(&art.fields[game.layout], world((art::FIELD_MIN + art::FIELD_SIZE / 2.).into()), 1., 0.);
+    field.size = art::FIELD_SIZE * M;
     let path = LAYOUTS[game.layout].path;
-    for pair in path.windows(2) {
-        let (a, b) = (world(pair[0]), world(pair[1]));
-        let span = (b - a).abs();
-        let centre = (a + b) / 2.;
-        let edge = list.add(&art.road, centre, 1., 0.1);
-        (edge.size, edge.tint) = (span + Vec2::splat(1.12 * M), Color::srgb(0.45, 0.45, 0.45));
-        list.add(&art.road, centre, 1., 0.2).size = span + Vec2::splat(M);
-    }
     scenery(list, art, game.layout);
     list.add(&art.gate, world(path[0]) + Vec2::new(0.1, 0.2) * M, 1.3, 2.);
     list.add(&art.keep, world(path[path.len() - 1]) + Vec2::new(-0.1, 0.25) * M, 1.4, 2.);
