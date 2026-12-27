@@ -174,12 +174,16 @@ pub(crate) fn world((x, y): (f32, f32)) -> Vec2 {
     Vec2::new(x - sim::WIDTH / 2., sim::HEIGHT / 2. - y) * M
 }
 
-/// Zooms the passive tree towards the selected node.
+/// Zooms the passive tree towards the selected node, and lifts the map above the bottom bar.
 fn look(s: Res<Session>, camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>) {
     let (mut transform, mut projection) = camera.into_inner();
     let zoom = if s.screen == Screen::Tree { s.zoom } else { 1 };
     let focus = s.profile.roster.get(s.merc).map_or(Vec2::ZERO, |m| node_position(s.node.unwrap_or(class_start(m.class))));
-    let at = if zoom > 1 { focus } else { Vec2::ZERO };
+    let at = match s.screen {
+        Screen::Battle => Vec2::Y * -0.5 * M,
+        _ if zoom > 1 => focus,
+        _ => Vec2::ZERO,
+    };
     if transform.translation.truncate() != at {
         transform.translation = at.extend(transform.translation.z);
     }
