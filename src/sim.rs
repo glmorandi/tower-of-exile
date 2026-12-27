@@ -64,6 +64,9 @@ pub struct Fighter {
     pub id: u32,
     pub class: Class,
     pub attacks: Vec<Attack>,
+    /// Shoot elites and bosses before the leader.
+    #[serde(default)]
+    pub elite_first: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -655,11 +658,12 @@ impl Game {
         let from = self.spot(self.wardens[w].spot);
         let blind = if self.wardens[w].blind > 0. { 0.6 } else { 1. };
         let in_range = near(&self.enemies, from, a.range * blind);
-        // Furthest along the path; ties go to the weakest.
+        // Elites and bosses if the Warden is set to them, then furthest along the path; ties go to the weakest.
+        let elite_first = self.wardens[w].fighter.elite_first;
         let mut order = in_range.clone();
         order.sort_by(|&x, &y| {
             let (x, y) = (&self.enemies[x], &self.enemies[y]);
-            y.distance.total_cmp(&x.distance).then(x.hp.total_cmp(&y.hp))
+            (elite_first && y.elite).cmp(&(elite_first && x.elite)).then(y.distance.total_cmp(&x.distance)).then(x.hp.total_cmp(&y.hp))
         });
         if order.is_empty() {
             return false;

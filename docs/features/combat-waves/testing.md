@@ -11,6 +11,8 @@
 - [x] A splitter leaves two halves; each costs a life, pays nothing and does not split. *(`tests/rules.rs` › a_splitter_leaves_two_halves, killing_the_halves_pays_nothing)*
 - [x] Free map has no family; old saves load. *(`tests/rules.rs` › only_maps_you_find, a_save_from_before_families)*
 - [ ] Family silhouettes and warnings read well on screen and on a phone. *(not proven: needs eyes and a device)*
+- [x] A Warden set to elite/boss shoots past the leader, else behaves as front. *(`tests/rules.rs` › a_warden_set_to_elites)*
+- [x] The order reaches placed Wardens, survives a save, and old saves load as front. *(`tests/rules.rs` › the_target_order, a_save_from_before_target_orders)*
 - [ ] 1x to 10x gives the same outcome. *(not proven: no test)*
 - [ ] Touch controls on a phone. *(not proven: needs a device)*
 

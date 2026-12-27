@@ -91,6 +91,9 @@ A skill's own slow adds to other slows, up to 75%.
 63. Runners have 60% life and ×1.6 speed. Each half of a splitter has 40% of its parent's life and keeps its armour, not its ailments.
 64. Halves still count in the per-Warden kill statistics and still set off on-death effects.
 
+## Target order
+61. The order is kept on the mercenary (not on the map), defaults to front, and is changed only from the battle bar between waves. "Elite/boss" treats both alike: the one furthest along is shot first.
+
 ## Where the game differs from the design notes
 56. A full stash turns every new non-unique drop into shards; the design held magic and rare ones until the wave ended.
 57. Dropped maps have 0–3 modifiers and no rarity; only the Augment orb adds a fourth.

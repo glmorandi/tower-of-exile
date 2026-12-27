@@ -956,3 +956,50 @@ fn a_save_from_before_families_still_loads() {
     let loaded = Profile::load(&old).expect("old save");
     assert_eq!((loaded.maps[0].family, loaded.run.unwrap().family), (None, None));
 }
+
+/// Which of a leading monster and an elite behind it lose life to one single-target shot.
+fn hit_by_first_shot(elite_first: bool, elite: bool) -> (bool, bool) {
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(0);
+    f.attacks[0].shape = Shape::Projectile(0);
+    f.attacks[0].projectiles = 1;
+    f.elite_first = elite_first;
+    g.place(f, 0);
+    g.start_wave();
+    let (x, _) = g.spot(0);
+    g.spawn(x, 1e6, elite);
+    g.spawn(x + 0.5, 1e6, false);
+    g.step(DT);
+    let hurt = |distance: f32| g.enemies.iter().any(|e| (e.distance - distance).abs() < 0.3 && e.hp < e.max_hp);
+    (hurt(x + 0.5), hurt(x))
+}
+
+#[test]
+fn a_warden_set_to_elites_shoots_past_the_leader() {
+    assert_eq!(hit_by_first_shot(false, true), (true, false), "front is the default");
+    assert_eq!(hit_by_first_shot(true, true), (false, true));
+    assert_eq!(hit_by_first_shot(true, false), (true, false), "no elite in range: the leader");
+}
+
+#[test]
+fn the_target_order_reaches_the_field_and_survives_a_save() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    p.roster[0].elite_first = true;
+    p.start_wave();
+    assert!(p.run.as_ref().unwrap().wardens[0].fighter.elite_first, "changed after placing");
+    let loaded = Profile::load(&p.save()).unwrap();
+    assert!(loaded.roster[0].elite_first && loaded.run.unwrap().wardens[0].fighter.elite_first);
+}
+
+#[test]
+fn a_save_from_before_target_orders_still_loads() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    let old = p.save().replace("\"elite_first\":false,", "").replace(",\"elite_first\":false", "");
+    assert!(!old.contains("elite_first"));
+    let loaded = Profile::load(&old).expect("old save");
+    assert!(!loaded.roster[0].elite_first);
+}

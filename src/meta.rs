@@ -228,6 +228,9 @@ pub struct Merc {
     pub spec_taken: usize,
     #[serde(default)]
     pub growth_speed: f32,
+    /// Target order in battle: elites and bosses first instead of the leader.
+    #[serde(default)]
+    pub elite_first: bool,
 }
 
 impl Merc {
@@ -310,7 +313,7 @@ impl Merc {
             let level = (self.level / 5).clamp(1, GEM_CAP);
             attacks.push(build(SPECS[s].skill, &shared, level, self.growth * (self.level - 1) as f32));
         }
-        Fighter { id: self.id, class: self.class, attacks }
+        Fighter { id: self.id, class: self.class, attacks, elite_first: self.elite_first }
     }
 }
 
@@ -646,6 +649,7 @@ impl Profile {
             growth: 0.01 + roll(&mut self.seed) * 0.02 + 0.005 * rarity as u32 as f32,
             traits, level, xp: 0, slots, items: Default::default(), passives: Vec::new(), spec: None, spec_taken: 0,
             growth_speed: roll(&mut self.seed) * 0.006,
+            elite_first: false,
         }
     }
 
