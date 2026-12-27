@@ -94,3 +94,9 @@ A skill's own slow adds to other slows, up to 75%.
 
 ## Not built
 55. Creative mode; hover tooltips; a save location on Android; Android and iOS packaging (no SDKs on this machine). Touch, Linux and Windows are untested.
+
+## Omens
+61. The owner gave "+100% life for +50% rarity" and "+10% quantity" as examples. The other difficulties (+30% speed, +100 armour, +30% resistance) and the +25% XP prize are ours.
+62. "+50% item rarity" makes Magic and Rare 50% likelier and leaves Unique alone, like map modifiers.
+63. Omens are offered on every map kind, at waves 5 and 15 only, endless included.
+64. No difficulty adds monsters, so an omen pays no extra gold.
