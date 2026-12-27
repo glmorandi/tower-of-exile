@@ -757,3 +757,14 @@ fn every_kill_and_the_damage_behind_it_is_credited_to_a_warden_skill() {
     assert!(damage > 0. && damage <= 60. * wave_hp(1, 1) * 1.01, "{damage}");
     assert!(g.time > 0.);
 }
+
+#[test]
+fn comparing_bonuses_nets_each_kind() {
+    let old = [Mod::Damage(0.1), Mod::Damage(0.1), Mod::Range(0.5), Mod::Proliferate];
+    let new = [Mod::Damage(0.5), Mod::Projectiles(1), Mod::Proliferate];
+    let (gains, losses) = difference(&old, &new);
+    assert_eq!(losses, vec![Mod::Range(0.5)]);
+    assert_eq!(gains.len(), 2);
+    assert!(gains.iter().any(|m| matches!(m, Mod::Damage(v) if (v - 0.3).abs() < 1e-5)));
+    assert!(gains.contains(&Mod::Projectiles(1)));
+}
