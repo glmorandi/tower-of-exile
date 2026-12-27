@@ -84,6 +84,8 @@ A skill's own slow adds to other slows, up to 75%.
 52. A boss drops two items (one at least Rare) and an orb. Six new uniques. Every new item has a base type with a small built-in bonus that grows with tier.
 53. Enemy life is now also ×(1 + 0.1 × (tier − 1)), up to ×2.5; pinnacle life is ×1.1 (was ×1.5). Set against the automated player, to offset the new power.
 54. Pixel art is drawn from text in `src/art.rs`: original, with no asset files. Sound effects are synthesised at startup (`src/sfx.rs`).
+61. Trigger supports give +50% damage; Massacre needs 10 deaths; Last Stand fires at 75% of the path. Cold Harvest counts only the Warden's own kills.
+62. Last Stand has no range limit. Events that find the skill on cooldown or the Warden stunned are lost. DPS estimates leave triggered skills out.
 
 ## Monster families
 61. A dropped map is, in equal thirds, plain, runners or splitters; the Reforge orb rerolls the family with the modifiers. Pinnacle and endless maps have none.

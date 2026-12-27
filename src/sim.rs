@@ -56,6 +56,9 @@ pub struct Attack {
     /// Multiplier on how long ground and minions last, above 1.
     #[serde(default)]
     pub duration: f32,
+    /// Cast by an event instead of on cooldown; `rate` then caps how often.
+    #[serde(default)]
+    pub trigger: Option<Trigger>,
 }
 
 /// A Warden's combat side, built from the profile.
@@ -82,6 +85,9 @@ pub struct Warden {
     pub chill: f32,
     #[serde(default)]
     pub blind: f32,
+    /// Per attack: deaths counted and where the latest event waiting to be answered happened.
+    #[serde(skip)]
+    events: Vec<(u32, Option<(f32, f32)>)>,
 }
 
 impl Warden {
@@ -415,7 +421,7 @@ impl Game {
             return false;
         }
         self.gold -= COST;
-        self.wardens.push(Warden { spot, fighter, cooldowns: Vec::new(), stun: 0., weak: 0., chill: 0., blind: 0. });
+        self.wardens.push(Warden { spot, fighter, cooldowns: Vec::new(), stun: 0., weak: 0., chill: 0., blind: 0., events: Vec::new() });
         true
     }
 
@@ -445,6 +451,7 @@ impl Game {
         (self.kills, self.elite_kills, self.boss_kills) = (0, 0, 0);
         for w in &mut self.wardens {
             w.cooldowns = vec![0.; w.fighter.attacks.len()];
+            w.events = vec![(0, None); w.fighter.attacks.len()];
             (w.stun, w.weak, w.chill, w.blind) = (0., 0., 0., 0.);
         }
         true
@@ -574,6 +581,7 @@ impl Game {
         if c.shock_jump && e.shock > 0. {
             queue(Burst::Shock, e.by);
         }
+        self.notice_death((e.x, e.y), (e.frozen > 0.).then_some(e.by.owner));
         if self.has(MapMod::Mending) {
             for j in near(&self.enemies, (e.x, e.y), 0.5) {
                 let other = &mut self.enemies[j];
@@ -584,6 +592,30 @@ impl Game {
             for back in [0., 0.3] {
                 let hp = e.max_hp * CHILD_LIFE;
                 self.add(Enemy { child: true, distance: (e.distance - back).max(0.), hp, max_hp: hp, armour: e.armour, ..Default::default() });
+            }
+        }
+    }
+
+    /// `froze_by` is the Warden that made the kill, if the enemy was frozen.
+    fn notice_death(&mut self, at: (f32, f32), froze_by: Option<u32>) {
+        for w in &mut self.wardens {
+            let from = LAYOUTS[self.layout].spots[w.spot];
+            for (a, event) in w.fighter.attacks.iter().zip(&mut w.events) {
+                match a.trigger {
+                    Some(Trigger::FrozenKill) if froze_by == Some(w.fighter.id) => event.1 = Some(at),
+                    Some(Trigger::Kills(_)) if distance(from, at) <= a.range => *event = (event.0 + 1, Some(at)),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn notice_breach(&mut self, share: f32, at: (f32, f32)) {
+        for w in &mut self.wardens {
+            for (a, event) in w.fighter.attacks.iter().zip(&mut w.events) {
+                if a.trigger == Some(Trigger::Breach(share)) {
+                    event.1 = Some(at);
+                }
             }
         }
     }
@@ -654,10 +686,11 @@ impl Game {
         }
     }
 
-    fn attack(&mut self, w: usize, a: &Attack, scale: f32, crit: f32) -> bool {
+    /// `event` is where a triggered skill is cast; others aim around the Warden.
+    fn attack(&mut self, w: usize, a: &Attack, scale: f32, crit: f32, event: Option<(f32, f32)>) -> bool {
         let from = self.spot(self.wardens[w].spot);
         let blind = if self.wardens[w].blind > 0. { 0.6 } else { 1. };
-        let in_range = near(&self.enemies, from, a.range * blind);
+        let in_range = near(&self.enemies, event.unwrap_or(from), a.range * blind);
         // Elites and bosses if the Warden is set to them, then furthest along the path; ties go to the weakest.
         let elite_first = self.wardens[w].fighter.elite_first;
         let mut order = in_range.clone();
@@ -665,6 +698,9 @@ impl Game {
             let (x, y) = (&self.enemies[x], &self.enemies[y]);
             (elite_first && y.elite).cmp(&(elite_first && x.elite)).then(y.distance.total_cmp(&x.distance)).then(x.hp.total_cmp(&y.hp))
         });
+        if let Some(at) = event {
+            order.sort_by(|&x, &y| distance((self.enemies[x].x, self.enemies[x].y), at).total_cmp(&distance((self.enemies[y].x, self.enemies[y].y), at)));
+        }
         if order.is_empty() {
             return false;
         }
@@ -866,6 +902,11 @@ impl Game {
         let end = path_length(layout);
         let wave_ten = self.wave.is_multiple_of(10);
         let mut abilities = Vec::new();
+        let mut breaches = Vec::new();
+        let breach = self.wardens.iter().flat_map(|w| &w.fighter.attacks).find_map(|a| match a.trigger {
+            Some(Trigger::Breach(share)) => Some(share),
+            _ => None,
+        });
         for e in &mut self.enemies {
             if e.hp <= 0. {
                 continue;
@@ -876,6 +917,7 @@ impl Game {
             if boss {
                 slow = slow.min(0.3);
             }
+            let was = e.distance;
             if boss || e.frozen <= 0. {
                 let pace = if boss { 0.6 } else if e.family == Some(Family::Runners) { RUNNER_SPEED } else { 1. };
                 e.distance += SPEED * pace * (1. - slow) * dt;
@@ -888,6 +930,11 @@ impl Game {
                 e.slow = 0.;
             }
             (e.x, e.y) = point_at(layout, e.distance);
+            if let Some(share) = breach
+                && was < end * share
+                && (end * share..end).contains(&e.distance) {
+                    breaches.push((share, (e.x, e.y)));
+                }
             if boss || (e.elite && wave_ten) {
                 e.stun_in -= dt;
                 if e.stun_in <= 0. {
@@ -903,6 +950,9 @@ impl Game {
             }
         }
         self.enemies.retain(|e| e.distance < end && e.hp > 0.);
+        for (share, at) in breaches {
+            self.notice_breach(share, at);
+        }
         for (boss, at) in abilities {
             self.ability(boss, at);
         }
@@ -914,6 +964,7 @@ impl Game {
             warden.chill -= dt;
             warden.blind -= dt;
             if warden.stun > 0. {
+                warden.events.iter_mut().for_each(|e| e.1 = None);
                 continue;
             }
             let weak = if warden.weak > 0. { 0.6 } else { 1. };
@@ -925,8 +976,19 @@ impl Game {
                     continue;
                 }
                 self.wardens[w].cooldowns[n] -= dt;
-                if self.wardens[w].cooldowns[n] <= 0. && self.attack(w, &a, (1. + damage) * weak, crit) {
+                let ready = self.wardens[w].cooldowns[n] <= 0.;
+                // An event that finds the skill still cooling down is lost: this is what stops loops.
+                let event = self.wardens[w].events.get_mut(n).and_then(|e| e.1.take());
+                let due = match a.trigger {
+                    None => true,
+                    Some(Trigger::Kills(needed)) => event.is_some() && self.wardens[w].events[n].0 >= needed,
+                    Some(_) => event.is_some(),
+                };
+                if ready && due && self.attack(w, &a, (1. + damage) * weak, crit, event) {
                     self.wardens[w].cooldowns[n] = 1. / (a.rate * (1. + speed) * chill);
+                    if let Some(e) = self.wardens[w].events.get_mut(n) {
+                        e.0 = 0;
+                    }
                 }
             }
         }

@@ -270,9 +270,35 @@ impl Merc {
         (0..self.slots.len()).filter(fitting).find_map(open).or_else(|| (0..self.slots.len()).find_map(open))
     }
 
+    /// The skill slot whose trigger support does nothing: a Warden keeps one attack on cooldown.
+    pub fn idle_trigger(&self) -> Option<usize> {
+        let attack = |s: usize| !matches!(SKILLS[s].shape, Shape::Aura(_) | Shape::Curse(_));
+        if self.spec.is_some_and(|s| attack(SPECS[s].skill)) {
+            return None;
+        }
+        let mut first = None;
+        for (n, slot) in self.slots.iter().enumerate() {
+            let Some(GemKind::Skill(index)) = slot.skill.map(|g| g.kind) else { continue };
+            if !attack(index) {
+                continue;
+            }
+            self.trigger_support(n, index)?;
+            first = first.or(Some(n));
+        }
+        first
+    }
+
+    /// The socket of the one trigger support that counts on a skill: the first that fits.
+    fn trigger_support(&self, slot: usize, skill: usize) -> Option<usize> {
+        self.slots[slot].supports.iter().take(self.open_supports(slot)).position(|g| {
+            matches!(g, Some(Gem { kind: GemKind::Support(s), .. }) if is_trigger(*s) && self.fits(*s, skill))
+        })
+    }
+
     /// Damage per second against one target, for comparing builds in menus.
+    /// Triggered skills are left out: how often they fire depends on the fight.
     pub fn dps(&self) -> f32 {
-        self.fighter().attacks.iter().map(|a| a.damage * a.rate * (1. + a.crit.min(1.) * (a.crit_damage - 1.))).sum()
+        self.fighter().attacks.iter().filter(|a| a.trigger.is_none()).map(|a| a.damage * a.rate * (1. + a.crit.min(1.) * (a.crit_damage - 1.))).sum()
     }
 
     /// Applies every bonus and returns what the Warden does in combat.
@@ -297,13 +323,17 @@ impl Merc {
         }
         shared.push(Mod::Speed(self.growth_speed * (self.level - 1) as f32));
         let mut attacks = Vec::new();
+        let idle = self.idle_trigger();
         for (n, slot) in self.slots.iter().enumerate() {
             let Some(gem) = slot.skill else { continue };
             let GemKind::Skill(index) = gem.kind else { continue };
             let mut mods = shared.clone();
-            for support in slot.supports.iter().take(self.open_supports(n)).flatten() {
+            let trigger = self.trigger_support(n, index).filter(|_| idle != Some(n));
+            for (socket, support) in slot.supports.iter().take(self.open_supports(n)).enumerate() {
+                let Some(support) = support else { continue };
                 let GemKind::Support(s) = support.kind else { continue };
-                if self.fits(s, index) {
+                // A second trigger, or an idle one, gives nothing at all.
+                if self.fits(s, index) && (!is_trigger(s) || trigger == Some(socket)) {
                     mods.extend(support.support_mods());
                 }
             }
@@ -317,6 +347,10 @@ impl Merc {
     }
 }
 
+fn is_trigger(support: usize) -> bool {
+    SUPPORTS[support].mods.iter().any(|m| matches!(m, Mod::Trigger(_)))
+}
+
 fn build(index: usize, mods: &[Mod], gem_level: u32, growth: f32) -> Attack {
     let skill = &SKILLS[index];
     let (mut inc, mut speed, mut range, mut area, mut aura, mut flat) = (growth + 0.05 * (gem_level - 1) as f32, 0., 0., 0., 0., 0.);
@@ -324,7 +358,7 @@ fn build(index: usize, mods: &[Mod], gem_level: u32, growth: f32) -> Attack {
     let mut a = Attack {
         skill: index, shape: skill.shape, kind: skill.kind, damage: 0., rate: 0., range: 0., projectiles: 1,
         crit: 0.05, crit_damage: 1.5, penetration: 0., slow: 0.,
-        ailment: 0., chains: Chains::default(), cull: 0., knockback: 0., duration: 1.,
+        ailment: 0., chains: Chains::default(), cull: 0., knockback: 0., duration: 1., trigger: None,
     };
     // A skill's own slow adds to the best one found elsewhere, so no bonus is wasted.
     let mut own_slow = 0.;
@@ -358,6 +392,7 @@ fn build(index: usize, mods: &[Mod], gem_level: u32, growth: f32) -> Attack {
             Mod::Cull(v) => a.cull = a.cull.max(v),
             Mod::Knockback(v) => a.knockback = (a.knockback + v).min(2.),
             Mod::Duration(v) => a.duration += v,
+            Mod::Trigger(t) => a.trigger = Some(t),
         }
     }
     a.slow = (a.slow + own_slow).min(0.75);
@@ -444,7 +479,7 @@ fn split(m: Mod) -> (Mod, f32) {
         Cull(v) => (Cull(0.), v),
         Knockback(v) => (Knockback(0.), v),
         Duration(v) => (Duration(0.), v),
-        flag @ (Proliferate | Shatter | ShockJump | BleedSplash | PoisonSpread | Convert(_)) => (flag, 1.),
+        flag @ (Proliferate | Shatter | ShockJump | BleedSplash | PoisonSpread | Convert(_) | Trigger(_)) => (flag, 1.),
     }
 }
 
