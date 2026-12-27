@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tower of Exile</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #17171c; }
+  canvas { touch-action: none; }
+</style>
+<canvas id="bevy" aria-label="Tower of Exile"></canvas>
+<script>
+  // Browsers keep audio suspended until the player touches the page.
+  const contexts = [];
+  window.AudioContext = class extends AudioContext {
+    constructor(...args) { super(...args); contexts.push(this); }
+  };
+  for (const type of ['pointerdown', 'keydown', 'touchend']) {
+    addEventListener(type, () => contexts.forEach(c => c.state === 'suspended' && c.resume()), true);
+  }
+</script>
+<script type="module">
+  import init from './tower_of_exile.js';
+  init().catch(error => {
+    // winit leaves the Rust stack by throwing; that one is not a failure.
+    if (!error.message.startsWith('Using exceptions for control flow')) throw error;
+  });
+</script>
+</html>
