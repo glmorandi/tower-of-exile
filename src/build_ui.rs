@@ -301,9 +301,20 @@ pub(crate) fn mod_text(mods: &[Mod]) -> String {
             Mod::Duration(v) => format!("ground and minions last {}% longer", pct(v)),
             Mod::Convert(to) => format!("damage becomes {to:?}"),
             Mod::Flat(v) => format!("+{v:.0} damage"),
+            Mod::Trigger(t) => trigger_text(*t),
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// When a triggered skill is cast, and what it gives up.
+fn trigger_text(t: Trigger) -> String {
+    let when = match t {
+        Trigger::FrozenKill => "when this Warden kills a frozen enemy".into(),
+        Trigger::Kills(n) => format!("every {n} deaths in reach"),
+        Trigger::Breach(share) => format!("when an enemy passes {:.0}% of the path", share * 100.),
+    };
+    format!("casts only {when}")
 }
 
 /// The panel under the passive tree; the tree itself is drawn with gizmos.

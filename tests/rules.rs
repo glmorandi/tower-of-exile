@@ -800,6 +800,164 @@ fn a_commander_rank_bought_before_the_tree_stays_open() {
     assert!(!p.buy_commander(4), "an unbought node still needs the one above");
 }
 
+/// A Warden with an idle cooldown attack and a Fireball waiting for `trigger`; `x` is under its spot.
+fn triggered(trigger: Trigger) -> (Game, f32) {
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(10);
+    f.attacks[0].range = 0.1;
+    let mut fireball = fighter(5).attacks[0].clone();
+    fireball.trigger = Some(trigger);
+    f.attacks.push(fireball);
+    g.place(f, 0);
+    g.start_wave();
+    let x = g.spot(0).0;
+    (g, x)
+}
+
+fn fire_casts(g: &Game) -> usize {
+    g.effects.iter().filter(|e| matches!(e, Effect::Shot { kind: Damage::Fire, .. })).count()
+}
+
+/// Something that dies of its bleeding on the next step.
+fn doomed(g: &mut Game, along: f32) {
+    let e = g.spawn(along, 100., false);
+    (e.hp, e.bleed) = (0.1, (1000., 1.));
+}
+
+fn hurt(g: &Game, max_hp: f32) -> bool {
+    g.enemies.iter().any(|e| e.max_hp == max_hp && e.hp < max_hp)
+}
+
+#[test]
+fn a_frozen_kill_casts_the_skill_where_it_happened() {
+    let after = |frozen: f32| {
+        let (mut g, x) = triggered(Trigger::FrozenKill);
+        g.wardens[0].fighter.attacks[0].range = 1.5; // Cleave does the killing
+        g.wardens[0].fighter.attacks[1].range = 2.6;
+        let victim = g.spawn(x, 100., false);
+        (victim.hp, victim.frozen) = (0.1, frozen);
+        g.spawn(x + 2.5, 1000., false); // in reach of the kill, not of the Warden
+        g.step(DT);
+        hurt(&g, 1000.)
+    };
+    assert!(after(1.));
+    assert!(!after(0.), "an ordinary kill is not an event");
+}
+
+#[test]
+fn a_triggered_skill_waits_for_enough_deaths_in_reach() {
+    let casts = |deaths: usize, at: f32| {
+        let (mut g, x) = triggered(Trigger::Kills(3));
+        g.spawn(x, 1e6, false);
+        for _ in 0..deaths {
+            doomed(&mut g, x + at);
+        }
+        let mut casts = 0;
+        for _ in 0..30 {
+            g.step(DT);
+            casts += fire_casts(&g);
+        }
+        casts
+    };
+    assert_eq!(casts(2, 0.), 0);
+    assert_eq!(casts(3, 0.), 1);
+    assert_eq!(casts(3, 8.), 0, "too far to count");
+}
+
+#[test]
+fn passing_three_quarters_of_the_path_draws_the_skill_from_any_distance() {
+    let (mut g, _) = triggered(Trigger::Breach(0.75));
+    let line = path_length(0) * 0.75;
+    g.spawn(line - 1., 1000., false);
+    g.step(DT);
+    assert!(!hurt(&g, 1000.), "not there yet");
+    g.spawn(line - 0.001, 2000., false);
+    g.step(DT);
+    assert!(hurt(&g, 2000.));
+}
+
+#[test]
+fn a_triggered_skill_never_beats_its_cooldown() {
+    let (mut g, x) = triggered(Trigger::Kills(1));
+    g.spawn(x, 1e9, false).frozen = 100.;
+    let (rate, mut casts) = (g.wardens[0].fighter.attacks[1].rate, 0);
+    for _ in 0..60 * 10 {
+        doomed(&mut g, x);
+        g.step(DT);
+        casts += fire_casts(&g);
+    }
+    let cap = (10. * rate).ceil() as usize;
+    assert!((cap - 2..=cap).contains(&casts), "{casts} casts, cap {cap}");
+}
+
+#[test]
+fn skills_that_trigger_each_other_cannot_loop() {
+    let mut g = Game::new(1, vec![], 1);
+    g.gold = 1000;
+    for (id, spot) in [(1, 4), (2, 5)] {
+        let mut f = fighter(10);
+        f.id = id;
+        for trigger in [Trigger::FrozenKill, Trigger::Kills(1)] {
+            let mut a = fighter(5).attacks[0].clone();
+            (a.trigger, a.damage, a.range, a.chains.explode) = (Some(trigger), 1e6, 20., 1.);
+            f.attacks.push(a);
+        }
+        g.place(f, spot);
+    }
+    g.start_wave();
+    for i in 0..400 {
+        g.spawn(i as f32 * 0.05, 5., false).frozen = 60.;
+    }
+    let rate = g.wardens[0].fighter.attacks[1].rate;
+    let mut casts = 0;
+    for _ in 0..60 * 5 {
+        g.step(DT);
+        assert!(fire_casts(&g) <= 4, "each of the four fires at most once a step");
+        casts += fire_casts(&g);
+    }
+    assert!(casts > 0 && casts <= 4 * ((5. * rate).ceil() as usize + 1), "{casts} casts");
+}
+
+#[test]
+fn a_trigger_gem_needs_another_attack_and_only_one_counts_per_skill() {
+    let mut p = Profile::new(3);
+    let m = &mut p.roster[0];
+    m.level = 10;
+    m.slots = vec![SkillSlot { skill: Some(Gem::new(GemKind::Skill(5))), supports: vec![None; 2] }];
+    let plain = m.fighter().attacks[0].clone();
+    m.slots[0].supports[0] = Some(Gem::new(GemKind::Support(support("Massacre"))));
+    let alone = &m.fighter().attacks[0];
+    assert_eq!((m.idle_trigger(), alone.trigger, alone.damage), (Some(0), None, plain.damage));
+
+    m.slots.push(SkillSlot { skill: Some(Gem::new(GemKind::Skill(0))), supports: vec![None; 2] });
+    let linked = m.fighter().attacks[0].clone();
+    assert_eq!(linked.trigger, Some(Trigger::Kills(10)));
+    assert!(linked.damage > plain.damage);
+    let volley = m.fighter().attacks[1].clone();
+    assert!((m.dps() - volley.damage * volley.rate * (1. + volley.crit * (volley.crit_damage - 1.))).abs() < 0.01);
+
+    m.slots[0].supports[1] = Some(Gem::new(GemKind::Support(support("Last Stand"))));
+    let both = &m.fighter().attacks[0];
+    assert_eq!((both.trigger, both.damage), (linked.trigger, linked.damage), "the second trigger adds nothing");
+
+    // Both skills triggered: the first keeps its cooldown.
+    m.slots[1].supports[0] = Some(Gem::new(GemKind::Support(support("Cold Harvest"))));
+    let fighter = m.fighter();
+    assert_eq!(fighter.attacks.iter().map(|a| a.trigger).collect::<Vec<_>>(), [None, Some(Trigger::FrozenKill)]);
+}
+
+#[test]
+fn a_run_saved_before_trigger_gems_still_loads() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    let mut save: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
+    let attack = save["run"]["wardens"][0]["fighter"]["attacks"][0].as_object_mut().unwrap();
+    assert!(attack.remove("trigger").is_some());
+    let loaded = Profile::load(&save.to_string()).unwrap();
+    assert_eq!(loaded.run.unwrap().wardens[0].fighter.attacks[0].trigger, None);
+}
+
 /// `cargo test --release --test rules load_report -- --ignored --nocapture`: time per step with a crowd and every chain on.
 #[test]
 #[ignore]
@@ -813,6 +971,16 @@ fn load_report() {
             f.attacks[0].chains = Chains { explode: 0.15, proliferate: true, shatter: true, shock_jump: true, bleed: true, poison: true };
             f.attacks[0].range = 6.;
             g.place(f, PLAN[n]);
+        }
+        if std::env::var("TOE_TRIGGERS").is_ok() {
+            // Each Warden also carries all three triggers, fed by each other's kills.
+            for w in &mut g.wardens {
+                for trigger in [Trigger::FrozenKill, Trigger::Kills(10), Trigger::Breach(0.75)] {
+                    let mut a = w.fighter.attacks[0].clone();
+                    a.trigger = Some(trigger);
+                    w.fighter.attacks.push(a);
+                }
+            }
         }
         g.start_wave();
         for i in 0..count {
