@@ -732,3 +732,11 @@ fn the_next_wave_preview_warns_of_elites_and_the_boss() {
     g.wave = WAVES - 1;
     assert!(g.next_wave().contains("BOSS"));
 }
+
+#[test]
+fn the_dps_estimate_rises_with_a_damage_item() {
+    let mut m = Profile::new(3).roster.remove(0);
+    let before = m.dps();
+    m.items[Slot::Ring as usize] = Some(Item { slot: Slot::Ring, class: None, rarity: Rarity::Rare, level: 1, affixes: vec![Affix::Damage(0.5)], unique: None, crafted: None, base: None });
+    assert!(before > 0. && m.dps() > before * 1.2, "{before} -> {}", m.dps());
+}

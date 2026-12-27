@@ -9,7 +9,7 @@ pub const LEVEL_CAP: u32 = 100;
 pub const GEM_CAP: u32 = 20;
 /// Bumped when a save needs converting: 2 the 300-node tree, 3 the three later classes.
 const VERSION: u32 = 3;
-const SUPPORT_LEVELS: [u32; 5] = [1, 10, 25, 45, 70];
+pub(crate) const SUPPORT_LEVELS: [u32; 5] = [1, 10, 25, 45, 70];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub enum Rarity {
@@ -237,7 +237,6 @@ impl Merc {
         [100, 500, 2000][self.rarity as usize]
     }
 
-    /// Applies every bonus and returns what the Warden does in combat.
     /// Whether a support does anything on a skill, after items change the damage type.
     pub fn fits(&self, support: usize, skill: usize) -> bool {
         let mut skill_damage = SKILLS[skill].kind;
@@ -259,6 +258,12 @@ impl Merc {
         (0..self.slots.len()).filter(fitting).find_map(open).or_else(|| (0..self.slots.len()).find_map(open))
     }
 
+    /// Damage per second against one target, for comparing builds in menus.
+    pub fn dps(&self) -> f32 {
+        self.fighter().attacks.iter().map(|a| a.damage * a.rate * (1. + a.crit.min(1.) * (a.crit_damage - 1.))).sum()
+    }
+
+    /// Applies every bonus and returns what the Warden does in combat.
     pub fn fighter(&self) -> Fighter {
         let mut shared: Vec<Mod> = Vec::new();
         for &t in &self.traits {
