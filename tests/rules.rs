@@ -799,3 +799,35 @@ fn a_commander_rank_bought_before_the_tree_stays_open() {
     assert!(p.buy_commander(2));
     assert!(!p.buy_commander(4), "an unbought node still needs the one above");
 }
+
+/// `cargo test --release --test rules load_report -- --ignored --nocapture`: time per step with a crowd and every chain on.
+#[test]
+#[ignore]
+fn load_report() {
+    for (count, hp) in [(250, 60.), (325, 60.), (400, 60.), (250, 1000.), (325, 1000.), (400, 1000.)] {
+        let mut g = Game::new(1, vec![], 1);
+        (g.gold, g.lives) = (1000, 1_000_000);
+        for (n, skill) in [0, 5, 6, 7, 1].into_iter().enumerate() {
+            let mut f = fighter(skill);
+            f.id = n as u32;
+            f.attacks[0].chains = Chains { explode: 0.15, proliferate: true, shatter: true, shock_jump: true, bleed: true, poison: true };
+            f.attacks[0].range = 6.;
+            g.place(f, PLAN[n]);
+        }
+        g.start_wave();
+        for i in 0..count {
+            g.spawn(path_length(0) * 0.6 * i as f32 / count as f32, hp, false);
+        }
+        let (mut times, mut shots, mut peak) = (Vec::new(), 0, 0);
+        while g.phase == Phase::Wave && times.len() < 60 * 120 {
+            let start = std::time::Instant::now();
+            g.step(DT);
+            times.push(start.elapsed().as_secs_f64() * 1e6);
+            shots += g.effects.iter().filter(|e| matches!(e, Effect::Shot { .. })).count();
+            peak = peak.max(g.effects.len());
+        }
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        times.sort_by(f64::total_cmp);
+        println!("{count} enemies of {hp} life: {} steps, mean {mean:.1} us, p99 {:.1} us, max {:.1} us, {shots} casts, peak {peak} effects/step", times.len(), times[times.len() * 99 / 100], times[times.len() - 1]);
+    }
+}
