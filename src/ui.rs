@@ -86,12 +86,6 @@ pub(crate) fn panel(parent: &mut ChildSpawnerCommands, width: f32, edge: Color, 
     parent.spawn((node, BackgroundColor(PANEL), BorderColor::all(edge))).with_children(fill);
 }
 
-/// Text that wraps beside the buttons of its row instead of dropping below them.
-pub(crate) fn prose(parent: &mut ChildSpawnerCommands, value: impl Into<String>) {
-    let node = Node { flex_basis: px(300), flex_grow: 1., ..default() };
-    parent.spawn((Text::new(value), TextFont { font_size: FontSize::Px(15.), ..default() }, node));
-}
-
 /// Shows one page of a list, with arrows when there is more.
 pub(crate) fn paged(parent: &mut ChildSpawnerCommands, page: usize, len: usize, size: usize, mut line: impl FnMut(&mut ChildSpawnerCommands, usize)) {
     let pages = len.div_ceil(size).max(1);
