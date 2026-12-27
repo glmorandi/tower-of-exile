@@ -5,6 +5,7 @@ use crate::meta::{Item, Rarity, required_level};
 use crate::sim::Phase;
 use crate::art::Art;
 use crate::build_ui;
+use crate::tutorial;
 use crate::ui::*;
 use crate::{Action, M, Screen, Session, color, rarity_color, world};
 use bevy::prelude::*;
@@ -36,6 +37,7 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
     }
     s.dirty = false;
     s.merc = s.merc.min(s.profile.roster.len() - 1);
+    tutorial::advance(&mut s);
     for entity in &old {
         commands.entity(entity).despawn();
     }
@@ -58,7 +60,10 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
             return title(root, &s, &art);
         }
         let column = Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() };
-        root.spawn(column.clone()).with_children(|top| header(top, &s, &art));
+        root.spawn(column.clone()).with_children(|top| {
+            header(top, &s, &art);
+            tutorial::card(top, &s);
+        });
         root.spawn(column).with_children(|body| match s.screen {
             Screen::Title => {}
             Screen::Maps => maps(body, &s),
@@ -102,7 +107,12 @@ fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
                 });
             }
         });
-        button(c, if p.muted { "Sound: off (M)" } else { "Sound: on (M)" }, Action::Mute, false);
+        row(c, |r| {
+            button(r, if p.muted { "Sound: off (M)" } else { "Sound: on (M)" }, Action::Mute, false);
+            if p.tutorial.is_none() {
+                button(r, "Play the tutorial", Action::Tutorial(Some(0)), false);
+            }
+        });
     });
 }
 

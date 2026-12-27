@@ -477,6 +477,9 @@ pub struct Profile {
     /// Start the next wave by itself.
     #[serde(default)]
     pub auto: bool,
+    /// Step of the tutorial being shown. Absent in older saves, so veterans aren't interrupted.
+    #[serde(default)]
+    pub tutorial: Option<u8>,
     /// Loot on the ground, granted when the wave ends.
     #[serde(skip)]
     pub pending: Vec<Loot>,
@@ -495,7 +498,7 @@ impl Profile {
         let mut p = Profile {
             seed: seed | 1, next_id: 0, coin: 200, shards: 0, roster: Vec::new(), recruits: Vec::new(),
             stash: Vec::new(), gems: Vec::new(), maps: Vec::new(), filter: Rarity::Normal, best_tier: 0, run: None, version: VERSION, components: [0; 5], orbs: [0; 3],
-            recipes: crate::craft::starting_recipes(), keys: 0, commander: [0; 9], best_wave: 0, pinnacle_wins: 0, tally: Tally::default(), muted: false, auto: false, pending: Vec::new(), drops: Vec::new(),
+            recipes: crate::craft::starting_recipes(), keys: 0, commander: [0; 9], best_wave: 0, pinnacle_wins: 0, tally: Tally::default(), muted: false, auto: false, tutorial: Some(0), pending: Vec::new(), drops: Vec::new(),
         };
         for class in Class::ALL {
             let mut m = p.merc(class, Rarity::Normal, 1);

@@ -9,6 +9,7 @@ mod screens;
 mod sfx;
 pub mod sim;
 mod stats_ui;
+mod tutorial;
 mod ui;
 mod view;
 
@@ -109,6 +110,8 @@ pub(crate) enum Action {
     Play,
     Slot(Option<meta::Slot>),
     Stats,
+    /// Move the tutorial to a step, or close it.
+    Tutorial(Option<u8>),
 }
 
 #[bevy_main]
@@ -268,6 +271,14 @@ fn act(s: &mut Session, action: Action) {
             s.page = 0;
         }
         Action::Stats => s.stats = !s.stats,
+        Action::Tutorial(step) => {
+            p.tutorial = step;
+            // Replaying starts from the title, which has no tutorial card.
+            if s.screen == Screen::Title {
+                s.screen = if p.run.is_some() { Screen::Battle } else { Screen::Maps };
+                s.page = 0;
+            }
+        }
         Action::Slot(slot) => (s.slot, s.page) = (slot, 0),
         Action::Open(i) => {
             s.merc = i;
