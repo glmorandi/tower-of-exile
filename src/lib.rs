@@ -1,0 +1,561 @@
+//! Bevy front end: draws the profile and the running map, and feeds them input.
+mod art;
+pub mod craft;
+pub mod data;
+pub mod meta;
+mod save;
+mod screens;
+mod sfx;
+pub mod sim;
+mod view;
+
+use bevy::camera::ScalingMode;
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::ui_widgets::Activate;
+use data::*;
+use meta::{Profile, Rarity};
+use sfx::Sfx;
+use sim::Phase;
+
+const M: f32 = 60.; // world pixels per meter
+const DT: f32 = 1. / 60.;
+const AUTO_DELAY: f32 = 4.;
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(crate) enum Screen {
+    #[default]
+    Maps,
+    Roster,
+    Recruits,
+    Stash,
+    Gear,
+    Gems,
+    Tree,
+    Spec,
+    Craft,
+    Commander,
+    Battle,
+}
+
+#[derive(Resource)]
+pub(crate) struct Session {
+    pub profile: Profile,
+    pub screen: Screen,
+    /// Selected Warden (index into the roster).
+    pub merc: usize,
+    pub page: usize,
+    /// Selected passive node.
+    pub node: Option<usize>,
+    /// Stash item being crafted.
+    pub item: usize,
+    pub zoom: u32,
+    pub speed: u32,
+    pub message: String,
+    pub dirty: bool,
+    pending: f32,
+    /// Sounds and a headline waiting to be shown.
+    pub sounds: Vec<Sfx>,
+    pub banner: Option<String>,
+    /// Seconds until the next wave starts by itself.
+    pub countdown: f32,
+}
+
+/// What a button does.
+#[derive(Component, Clone, Copy)]
+pub(crate) enum Action {
+    Go(Screen),
+    Page(usize),
+    Pick(usize),
+    Open(usize),
+    StartMap(Option<usize>),
+    LeaveMap,
+    StartWave,
+    Speed(i32),
+    Hire(usize),
+    Dismiss(usize),
+    Equip(usize),
+    Unequip(usize),
+    Salvage(usize),
+    Filter,
+    SalvageBelow(Rarity),
+    SalvageGem(usize),
+    Socket(usize),
+    Unsocket(usize, Option<usize>),
+    TakeNode,
+    Respec,
+    Zoom,
+    Craft(usize),
+    Recipe(usize),
+    Orb(usize),
+    MapOrb(usize, usize),
+    StartEndless,
+    Buy(usize),
+    ChooseSpec(usize),
+    SpecNode,
+    Mute,
+    Auto,
+    /// Close a finished map and go straight to a screen.
+    LeaveThen(Screen),
+}
+
+#[bevy_main]
+pub fn main() {
+    let mut message = String::new();
+    let profile = match save::read() {
+        Some(text) => Profile::load(&text).unwrap_or_else(|| {
+            save::set_aside();
+            message = "The save could not be read. It was kept aside and a new game started.".into();
+            new_profile()
+        }),
+        None => new_profile(),
+    };
+    let screen = if profile.run.is_some() { Screen::Battle } else { Screen::Maps };
+    App::new()
+        .add_plugins(DefaultPlugins.set(ImagePlugin::default_nearest()).set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Tower of Exile".into(),
+                canvas: Some("#bevy".into()),
+                fit_canvas_to_parent: true,
+                ..default()
+            }),
+            ..default()
+        }))
+        .insert_resource(ClearColor(Color::srgb(0.09, 0.09, 0.11)))
+        .insert_resource(Session {
+            profile, screen, merc: 0, page: 0, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
+        })
+        .init_resource::<view::Fx>()
+        .add_observer(activate)
+        .add_systems(Startup, (setup, art::load, sfx::load))
+        .add_systems(Update, (keys, pointer, advance, screens::rebuild, screens::refresh, screens::hover, look, view::draw, view::banner, draw_tree, sfx::play).chain())
+        .run();
+}
+
+fn new_profile() -> Profile {
+    // The only nondeterminism in the game: the seed of a new save.
+    Profile::new(web_time())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn web_time() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_time() -> u64 {
+    js_sys::Date::now() as u64
+}
+
+pub(crate) fn world((x, y): (f32, f32)) -> Vec2 {
+    Vec2::new(x - sim::WIDTH / 2., sim::HEIGHT / 2. - y) * M
+}
+
+/// Zooms the passive tree towards the selected node.
+fn look(s: Res<Session>, camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>) {
+    let (mut transform, mut projection) = camera.into_inner();
+    let zoom = if s.screen == Screen::Tree { s.zoom } else { 1 };
+    let focus = s.profile.roster.get(s.merc).map_or(Vec2::ZERO, |m| node_position(s.node.unwrap_or(class_start(m.class))));
+    let at = if zoom > 1 { focus } else { Vec2::ZERO };
+    if transform.translation.truncate() != at {
+        transform.translation = at.extend(transform.translation.z);
+    }
+    if let Projection::Orthographic(o) = &mut *projection {
+        let scale = 1. / zoom as f32;
+        if o.scale != scale {
+            o.scale = scale;
+        }
+    }
+}
+
+pub(crate) fn node_position(node: usize) -> Vec2 {
+    let (ring, spoke) = (node / SPOKES, node % SPOKES);
+    let angle = spoke as f32 / SPOKES as f32 * std::f32::consts::TAU;
+    (Vec2::from_angle(angle) * (1.2 + ring as f32 * 0.4) - Vec2::Y * 0.4) * M
+}
+
+pub(crate) fn color(class: Class) -> Color {
+    match class {
+        Class::Archer => Color::srgb(0.4, 0.8, 0.4),
+        Class::Pyromancer => Color::srgb(1., 0.45, 0.2),
+        Class::Iron => Color::srgb(0.6, 0.67, 0.73),
+        Class::Grave => Color::srgb(0.72, 0.5, 0.95),
+        Class::Trapper => Color::srgb(0.85, 0.66, 0.35),
+        Class::Storm => Color::srgb(0.4, 0.65, 1.),
+    }
+}
+
+pub(crate) fn rarity_color(rarity: Rarity) -> Color {
+    match rarity {
+        Rarity::Normal => Color::srgb(0.82, 0.82, 0.82),
+        Rarity::Magic => Color::srgb(0.45, 0.6, 1.),
+        Rarity::Rare => Color::srgb(1., 0.9, 0.3),
+        Rarity::Unique => Color::srgb(0.95, 0.55, 0.15),
+    }
+}
+
+pub(crate) fn damage_color(kind: Damage) -> Color {
+    match kind {
+        Damage::Physical => Color::srgb(0.8, 0.8, 0.7),
+        Damage::Fire => Color::srgb(1., 0.5, 0.1),
+        Damage::Cold => Color::srgb(0.4, 0.8, 1.),
+        Damage::Lightning => Color::srgb(1., 0.95, 0.3),
+        Damage::Poison => Color::srgb(0.5, 0.9, 0.3),
+    }
+}
+
+fn setup(mut commands: Commands, mut gizmos: ResMut<GizmoConfigStore>) {
+    gizmos.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 3.;
+    // Extra height keeps the map clear of the top and bottom bars.
+    commands.spawn((
+        Camera2d,
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::AutoMin { min_width: sim::WIDTH * M, min_height: (sim::HEIGHT + 3.) * M },
+            ..OrthographicProjection::default_2d()
+        }),
+    ));
+}
+
+fn activate(event: On<Activate>, mut session: ResMut<Session>, actions: Query<&Action>) {
+    if let Ok(&action) = actions.get(event.entity) {
+        act(&mut session, action);
+    }
+}
+
+fn autosave(s: &mut Session) {
+    if !save::write(&s.profile.save()) {
+        s.message = "Could not save the game.".into();
+    }
+}
+
+fn act(s: &mut Session, action: Action) {
+    s.message.clear();
+    s.dirty = true;
+    let merc = s.merc;
+    let p = &mut s.profile;
+    let in_wave = p.run.as_ref().is_some_and(|g| g.phase == Phase::Wave);
+    match action {
+        // Builds are locked while a wave runs.
+        Action::Go(screen) if !in_wave => {
+            s.screen = screen;
+            s.page = 0;
+            s.node = None;
+        }
+        Action::Go(_) => s.message = "Wait for the wave to end.".into(),
+        Action::Page(page) => s.page = page,
+        Action::Pick(i) => s.merc = i,
+        Action::Open(i) => {
+            s.merc = i;
+            s.screen = Screen::Gear;
+            s.page = 0;
+        }
+        Action::StartMap(i) => {
+            if p.start_map(i) {
+                s.screen = Screen::Battle;
+            }
+        }
+        Action::LeaveMap => {
+            p.leave_map();
+            s.screen = Screen::Maps;
+        }
+        Action::StartWave => {
+            if p.start_wave() {
+                let g = p.run.as_ref().unwrap();
+                let boss = g.total_waves().map_or(g.wave.is_multiple_of(10), |last| g.wave == last);
+                s.sounds.push(if boss { Sfx::Boss } else { Sfx::Wave });
+                s.banner = Some(match (boss, g.wave.is_multiple_of(5)) {
+                    (true, _) => format!("WAVE {}: BOSS", g.wave),
+                    (false, true) => format!("WAVE {}: ELITE", g.wave),
+                    _ => format!("WAVE {}", g.wave),
+                });
+            }
+        }
+        Action::LeaveThen(screen) => {
+            p.leave_map();
+            (s.screen, s.page) = (screen, 0);
+        }
+        Action::Mute => p.muted = !p.muted,
+        Action::Auto => {
+            p.auto = !p.auto;
+            s.countdown = AUTO_DELAY;
+        }
+        Action::Speed(by) => s.speed = s.speed.saturating_add_signed(by).clamp(1, 10),
+        Action::Hire(i) => {
+            if !p.hire(i) {
+                s.message = "Not enough coin, or the roster is full.".into();
+            }
+        }
+        Action::Dismiss(i) => {
+            if p.dismiss(i) {
+                s.merc = 0;
+            } else {
+                s.message = "You can't dismiss your last Warden, or one while a map is open.".into();
+            }
+        }
+        Action::Equip(i) => {
+            if !p.equip(merc, i) {
+                s.message = "Wrong class, or the Warden's level is too low.".into();
+            }
+        }
+        Action::Unequip(slot) => p.unequip(merc, slot),
+        Action::Salvage(i) => p.salvage(i),
+        Action::SalvageBelow(keep) => p.salvage_below(keep),
+        Action::SalvageGem(i) => p.salvage_gem(i),
+        Action::Filter => {
+            p.filter = match p.filter {
+                Rarity::Normal => Rarity::Magic,
+                Rarity::Magic => Rarity::Rare,
+                Rarity::Rare => Rarity::Unique,
+                Rarity::Unique => Rarity::Normal,
+            }
+        }
+        Action::Socket(gem) => {
+            let free = p.gems.get(gem).and_then(|g| p.roster[merc].free_socket(g.kind));
+            match free {
+                Some((slot, support)) => {
+                    if !p.socket(merc, slot, support, gem) {
+                        s.message = "That gem belongs to another Warden.".into();
+                    }
+                }
+                None => s.message = "No free socket for that gem. Remove one first.".into(),
+            }
+        }
+        Action::Unsocket(slot, support) => p.unsocket(merc, slot, support),
+        Action::TakeNode => {
+            if let Some(node) = s.node {
+                p.take_passive(merc, node);
+            }
+        }
+        Action::Respec => p.respec(merc),
+        Action::Zoom => s.zoom = s.zoom % 3 + 1,
+        Action::Craft(i) => {
+            s.item = i;
+            s.screen = Screen::Craft;
+            s.page = 0;
+        }
+        Action::Recipe(r) => {
+            if !p.craft(s.item, r) {
+                s.message = "Missing components or shards, or it doesn't fit this item.".into();
+            }
+        }
+        Action::Orb(orb) => {
+            if !p.use_orb(s.item, orb) {
+                s.message = "That orb can't be used on this item.".into();
+            }
+        }
+        Action::MapOrb(map, orb) => {
+            if !p.orb_on_map(map, orb) {
+                s.message = "That orb can't be used on this map.".into();
+            }
+        }
+        Action::StartEndless => {
+            if p.start_endless() {
+                s.screen = Screen::Battle;
+            }
+        }
+        Action::Buy(node) => {
+            p.buy_commander(node);
+        }
+        Action::ChooseSpec(spec) => {
+            p.choose_spec(merc, spec);
+        }
+        Action::SpecNode => {
+            p.take_spec_node(merc);
+        }
+    }
+    // Mid-wave, the save made at the start of the wave stays the resume point.
+    if !in_wave || !s.profile.run.as_ref().is_some_and(|g| g.phase == Phase::Wave) {
+        autosave(s);
+    }
+}
+
+/// Number keys place the selected Warden, Space starts the wave.
+fn keys(mut s: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>) {
+    use KeyCode::*;
+    if keys.just_pressed(KeyM) {
+        act(&mut s, Action::Mute);
+    }
+    if s.screen != Screen::Battle {
+        return;
+    }
+    // Q to Y pick a Warden, so a whole defence can be set from the keyboard.
+    for (i, key) in [KeyQ, KeyW, KeyE, KeyR, KeyT, KeyY].into_iter().enumerate() {
+        if keys.just_pressed(key) && i < s.profile.roster.len() {
+            act(&mut s, Action::Pick(i));
+        }
+    }
+    if keys.just_pressed(KeyF) {
+        act(&mut s, Action::Auto);
+    }
+    let digits = [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0];
+    for (spot, key) in digits.into_iter().enumerate() {
+        if keys.just_pressed(key) {
+            place(&mut s, spot);
+        }
+    }
+    if keys.just_pressed(Space) {
+        act(&mut s, Action::StartWave);
+    }
+}
+
+fn place(s: &mut Session, spot: usize) {
+    let merc = s.merc;
+    // Tapping the selected Warden again takes them off the field.
+    if s.profile.bench(merc, spot) || s.profile.place(merc, spot) {
+        s.message.clear();
+        s.dirty = true;
+        autosave(s);
+    } else if let Some(g) = s.profile.run.as_ref() {
+        s.message = if g.phase != Phase::Build {
+            "Wardens move between waves."
+        } else if g.wardens.iter().any(|w| w.spot == spot) {
+            "That spot is taken."
+        } else if g.wardens.len() >= g.cap {
+            "No more Wardens fit on the field."
+        } else {
+            "Not enough gold."
+        }
+        .into();
+        s.dirty = true;
+    }
+}
+
+fn pointer(
+    mut s: ResMut<Session>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    window: Single<&Window>,
+    camera: Single<(&Camera, &GlobalTransform)>,
+    buttons: Query<&Hovered>,
+) {
+    let clicked = mouse.just_pressed(MouseButton::Left).then(|| window.cursor_position()).flatten();
+    let Some(screen) = touches.iter_just_pressed().next().map(|t| t.position()).or(clicked) else { return };
+    if buttons.iter().any(|h| h.0) {
+        return;
+    }
+    let (camera, transform) = *camera;
+    let Ok(at) = camera.viewport_to_world_2d(transform, screen) else { return };
+    match s.screen {
+        Screen::Battle => {
+            let Some(layout) = s.profile.run.as_ref().map(|g| g.layout) else { return };
+            if let Some(spot) = LAYOUTS[layout].spots.iter().position(|p| world(*p).distance(at) <= 0.7 * M) {
+                place(&mut s, spot);
+            }
+        }
+        Screen::Tree => {
+            if let Some(node) = (0..NODES).find(|&n| node_position(n).distance(at) <= 0.2 * M) {
+                // A second tap on the selected node takes it.
+                if s.node == Some(node) {
+                    act(&mut s, Action::TakeNode);
+                } else {
+                    s.node = Some(node);
+                    s.dirty = true;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Fixed timestep: speed runs more steps, so it never changes outcomes.
+fn advance(mut commands: Commands, time: Res<Time>, mut s: ResMut<Session>, mut fx: ResMut<view::Fx>) {
+    if s.screen != Screen::Battle {
+        fx.clear(&mut commands);
+        return;
+    }
+    let s = &mut *s;
+    // Auto-start waits a moment so loot can be seen, and never starts an unmanned map.
+    let ready = s.profile.auto && s.profile.run.as_ref().is_some_and(|g| g.phase == Phase::Build && g.wave > 0 && !g.wardens.is_empty());
+    if ready {
+        s.countdown -= time.delta_secs().min(0.1);
+        if s.countdown <= 0. {
+            s.countdown = AUTO_DELAY;
+            act(s, Action::StartWave);
+        }
+    } else {
+        s.countdown = AUTO_DELAY;
+    }
+    s.pending += time.delta_secs().min(0.1) * s.speed as f32;
+    while s.pending >= DT {
+        s.pending -= DT;
+        // Between waves the run keeps its last effects; taking them again would replay them.
+        let running = s.profile.run.as_ref().is_some_and(|g| g.phase == Phase::Wave);
+        let lives = s.profile.run.as_ref().map_or(0, |g| g.lives);
+        let report = s.profile.step(DT);
+        let Some(game) = s.profile.run.as_ref() else { break };
+        if running {
+            for &effect in &game.effects {
+                s.sounds.push(match effect {
+                    sim::Effect::Shot { .. } => Sfx::Shot,
+                    sim::Effect::Blast { .. } => Sfx::Blast,
+                    sim::Effect::Death { boss: true, .. } => Sfx::Blast,
+                    sim::Effect::Death { .. } => Sfx::Kill,
+                });
+                fx.take(effect);
+            }
+            if game.lives < lives {
+                s.sounds.push(Sfx::Leak);
+                fx.hurt();
+            }
+            match game.phase {
+                Phase::Won => s.sounds.push(Sfx::Won),
+                Phase::Lost => s.sounds.push(Sfx::Lost),
+                _ => {}
+            }
+        }
+        for drop in std::mem::take(&mut s.profile.drops) {
+            s.sounds.push(match drop.rarity {
+                Some(Rarity::Unique) => Sfx::Unique,
+                Some(Rarity::Rare) => Sfx::Rare,
+                _ => Sfx::Drop,
+            });
+            fx.drop_at(&drop, &mut commands);
+        }
+        if let Some(r) = report {
+            s.message = format!("Wave done: {} items, {} gems, {} maps, {} level ups.", r.items, r.gems, r.maps, r.levels);
+            if !r.finds.is_empty() {
+                let mut finds = r.finds.clone();
+                finds.dedup();
+                s.message += &format!(" Found {}.", finds.join(", "));
+            }
+            s.dirty = true;
+            s.pending = 0.;
+            if !save::write(&s.profile.save()) {
+                s.message = "Could not save the game.".into();
+            }
+        }
+    }
+}
+
+fn draw_tree(s: Res<Session>, mut gizmos: Gizmos) {
+    if s.screen != Screen::Tree {
+        return;
+    }
+    let Some(m) = s.profile.roster.get(s.merc) else { return };
+    let dim = Color::srgb(0.3, 0.3, 0.3);
+    for node in 0..NODES {
+        let at = node_position(node);
+        for other in neighbours(node).into_iter().flatten().filter(|&o| o > node) {
+            let taken = m.passives.contains(&node) && m.passives.contains(&other);
+            gizmos.line_2d(at, node_position(other), if taken { color(m.class) } else { dim });
+        }
+        let radius = if notable(node).is_some() { 0.16 } else { 0.09 } * M;
+        let tint = if m.passives.contains(&node) {
+            color(m.class)
+        } else if m.can_take(node) {
+            Color::WHITE
+        } else {
+            dim
+        };
+        gizmos.circle_2d(at, radius, tint);
+        if m.passives.contains(&node) {
+            gizmos.circle_2d(at, radius * 0.5, tint);
+        }
+        if node == class_start(m.class) {
+            gizmos.circle_2d(at, radius * 1.6, color(m.class));
+        }
+        if s.node == Some(node) {
+            gizmos.circle_2d(at, 0.24 * M, Color::srgb(1., 0.8, 0.2));
+        }
+    }
+}
