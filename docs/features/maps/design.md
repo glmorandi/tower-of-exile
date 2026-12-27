@@ -11,6 +11,7 @@ There is no campaign. You choose a map item, optionally make it harder for more 
 4. Winning pays coin. Gold exists only inside a map and resets; coin persists and pays for hiring and crafting.
 5. Failing or abandoning a map loses the map and some XP progress on the fielded Wardens, never a level. It also costs 10% of coin. Loot and XP earned are kept.
 6. Closing the game mid-map resumes at the start of the current wave.
+7. A dropped map may carry one monster family, shown when choosing it and in the wave preview. The free tier 1 map and pinnacle and endless maps never do. See [combat and waves](../combat-waves/design.md).
 
 ## Numbers
 All [ASSUMPTION], not playtested.
@@ -32,3 +33,4 @@ Example modifiers: +30% pack size; enemies +40% HP; enemies +30% fire resistance
 
 ## History
 - 2026-12-27: designed.
+- 2026-12-27: monster families.

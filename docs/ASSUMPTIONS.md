@@ -85,6 +85,12 @@ A skill's own slow adds to other slows, up to 75%.
 53. Enemy life is now also ×(1 + 0.1 × (tier − 1)), up to ×2.5; pinnacle life is ×1.1 (was ×1.5). Set against the automated player, to offset the new power.
 54. Pixel art is drawn from text in `src/art.rs`: original, with no asset files. Sound effects are synthesised at startup (`src/sfx.rs`).
 
+## Monster families
+61. A dropped map is, in equal thirds, plain, runners or splitters; the Reforge orb rerolls the family with the modifiers. Pinnacle and endless maps have none.
+62. The family is the last 3 of every 10 monsters of a wave, so it arrives in small packs and never exceeds 30%.
+63. Runners have 60% life and ×1.6 speed. Each half of a splitter has 40% of its parent's life and keeps its armour, not its ailments.
+64. Halves still count in the per-Warden kill statistics and still set off on-death effects.
+
 ## Where the game differs from the design notes
 56. A full stash turns every new non-unique drop into shards; the design held magic and rare ones until the wave ended.
 57. Dropped maps have 0–3 modifiers and no rarity; only the Augment orb adds a fourth.
