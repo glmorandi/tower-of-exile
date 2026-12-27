@@ -398,6 +398,16 @@ fn battle(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
                 button(r, ">", Action::Page(page + 1), false);
             }
         });
+        if let Some(offer) = game.omens() {
+            let answered = !game.omen_pending();
+            label(bar, format!("Omens for wave {}: a harder wave for a prize. Pick one or refuse.", game.wave + 1), 14., GOLD);
+            row(bar, |r| {
+                for (i, (omen, key)) in offer.into_iter().zip(["Z", "X", "C"]).enumerate() {
+                    button(r, format!("[{key}] {}: {}", omen.curse.name(), omen.prize.name()), Action::Omen(Some(i)), answered && game.omen == Some(omen));
+                }
+                button(r, "[V] Refuse all", Action::Omen(None), answered && game.omen.is_none());
+            });
+        }
         row(bar, |r| {
             if game.phase == Phase::Build {
                 colored(r, "Start wave (Space)", Action::StartWave, GO);
@@ -463,11 +473,16 @@ pub(crate) fn refresh(s: Res<Session>, mut status: Query<&mut Text, With<Status>
             if let Some(boss) = g.enemies.iter().find_map(|e| e.boss) {
                 line += &format!("\nBoss: {}", boss.name());
             }
+            if let Some(o) = g.omen().filter(|_| g.phase == Phase::Wave) {
+                line += &format!("\nOmen: {} for {}", o.curse.name(), o.prize.name());
+            }
             if g.phase == Phase::Build {
                 let hint = if g.wardens.is_empty() {
                     "Pick a Warden below, then tap a numbered spot (keys: Q-Y, then 1-0).".into()
                 } else if g.wave == 0 {
                     format!("Space or Start wave. First up: {}. Tap your Warden's spot again to take them back.", g.next_wave())
+                } else if g.omen_pending() {
+                    format!("Next: {}. Answer the omens below to go on.", g.next_wave())
                 } else if s.profile.auto {
                     format!("Next: {} in {:.0}...", g.next_wave(), s.countdown.ceil())
                 } else {
