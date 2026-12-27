@@ -362,6 +362,18 @@ pub const KEEP: &[&str] = &[
     "gggggggggggg",
 ];
 
+/// What a dead monster leaves on the ground.
+pub const SPLAT: &[&str] = &[
+    "......R.....",
+    "..R..RRR....",
+    ".....RRRR.R.",
+    "...RRRRRRR..",
+    ".RRRRRRRR...",
+    "...RRRRRRR..",
+    "R...RRRR....",
+    ".....R....R.",
+];
+
 fn image(size: UVec2, pixels: Vec<u8>) -> Image {
     Image::new(
         Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
@@ -510,6 +522,7 @@ pub(crate) struct Art {
     pub gate: Handle<Image>,
     pub keep: Handle<Image>,
     pub glow: Handle<Image>,
+    pub splat: Handle<Image>,
     /// Ground and road of each layout.
     pub fields: [Handle<Image>; LAYOUTS.len()],
 }
@@ -536,6 +549,7 @@ pub(crate) fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         gate: add(draw(GATE)),
         keep: add(draw(KEEP)),
         glow: add(glow()),
+        splat: add(draw(SPLAT)),
         fields: std::array::from_fn(|layout| add(field(layout))),
     });
 }
