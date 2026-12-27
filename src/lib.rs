@@ -183,8 +183,10 @@ fn look(s: Res<Session>, camera: Single<(&mut Transform, &mut Projection), With<
     let (mut transform, mut projection) = camera.into_inner();
     let zoom = if s.screen == Screen::Tree { s.zoom } else { 1 };
     let focus = s.profile.roster.get(s.merc).map_or(Vec2::ZERO, |m| node_position(s.node.unwrap_or(class_start(m.class))));
+    // The omen row makes the bottom bar taller, so the whole field has to fit above it.
+    let omens = s.screen == Screen::Battle && s.profile.run.as_ref().is_some_and(|g| g.omens().is_some());
     let at = match s.screen {
-        Screen::Battle => Vec2::Y * -0.5 * M,
+        Screen::Battle => Vec2::Y * if omens { -1.08 } else { -0.5 } * M,
         _ if zoom > 1 => focus,
         _ => Vec2::ZERO,
     };
@@ -192,7 +194,7 @@ fn look(s: Res<Session>, camera: Single<(&mut Transform, &mut Projection), With<
         transform.translation = at.extend(transform.translation.z);
     }
     if let Projection::Orthographic(o) = &mut *projection {
-        let scale = 1. / zoom as f32;
+        let scale = if omens { 1.1 } else { 1. / zoom as f32 };
         if o.scale != scale {
             o.scale = scale;
         }

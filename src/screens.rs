@@ -410,10 +410,9 @@ fn battle(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
         });
         if let Some(offer) = game.omens() {
             let answered = !game.omen_pending();
-            label(bar, format!("Omens for wave {}: a harder wave for a prize. Pick one or refuse.", game.wave + 1), 14., GOLD);
             row(bar, |r| {
                 for (i, (omen, key)) in offer.into_iter().zip(["Z", "X", "C"]).enumerate() {
-                    button(r, format!("[{key}] {}: {}", omen.curse.name(), omen.prize.name()), Action::Omen(Some(i)), answered && game.omen == Some(omen));
+                    button(r, format!("[{key}] {}\nfor {}", omen.curse.name(), omen.prize.name()), Action::Omen(Some(i)), answered && game.omen == Some(omen));
                 }
                 button(r, "[V] Refuse all", Action::Omen(None), answered && game.omen.is_none());
             });
@@ -496,7 +495,7 @@ pub(crate) fn refresh(s: Res<Session>, mut status: Query<&mut Text, With<Status>
                 } else if g.wave == 0 {
                     format!("Space or Start wave. First up: {}. Tap your Warden's spot again to take them back.", g.next_wave())
                 } else if g.omen_pending() {
-                    format!("Next: {}. Answer the omens below to go on.", g.next_wave())
+                    format!("Next: {}.\nOmens: take a harder wave for a prize, or refuse, to go on.", g.next_wave())
                 } else if s.profile.auto {
                     format!("Next: {} in {:.0}...", g.next_wave(), s.countdown.ceil())
                 } else {
