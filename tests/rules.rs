@@ -1203,3 +1203,151 @@ fn load_report() {
         println!("{count} enemies of {hp} life: {} steps, mean {mean:.1} us, p99 {:.1} us, max {:.1} us, {shots} casts, peak {peak} effects/step", times.len(), times[times.len() * 99 / 100], times[times.len() - 1]);
     }
 }
+
+/// A free map standing just before `wave`.
+fn before_wave(wave: u32) -> Game {
+    let mut g = Game::new(1, vec![], 1);
+    g.wave = wave - 1;
+    g
+}
+
+#[test]
+fn three_omens_are_offered_only_before_waves_5_and_15() {
+    for wave in 1..=WAVES {
+        let offered = before_wave(wave).omens();
+        assert_eq!(offered.is_some(), wave == 5 || wave == 15, "wave {wave}");
+        if let Some([a, b, c]) = offered {
+            assert!(a.curse != b.curse && a.curse != c.curse && b.curse != c.curse);
+            assert!(a.prize != b.prize && a.prize != c.prize && b.prize != c.prize);
+        }
+    }
+}
+
+#[test]
+fn an_omen_lasts_one_wave_and_refusing_leaves_it_normal() {
+    let mut g = before_wave(5);
+    assert!(g.omen_pending());
+    assert!(g.choose_omen(None));
+    assert!(!g.omen_pending() && g.start_wave());
+    assert_eq!(g.omen(), None);
+
+    let mut g = before_wave(5);
+    assert!(g.choose_omen(Some(1)));
+    let chosen = g.omens().unwrap()[1];
+    g.start_wave();
+    assert_eq!(g.omen(), Some(chosen));
+    assert!(!g.choose_omen(None), "no changing your mind mid-wave");
+    g.phase = Phase::Build;
+    g.start_wave();
+    assert_eq!(g.omen(), None, "wave 6 is normal again");
+}
+
+#[test]
+fn each_curse_hardens_the_monsters_of_that_wave() {
+    let march = |curse| {
+        let mut g = before_wave(5);
+        g.omen = Some(Omen { curse, prize: Prize::Rarity });
+        g.omen_wave = 5;
+        g.start_wave();
+        let e = g.spawn(0., 100., false);
+        let (hp, armour, resist) = (e.hp, e.armour, e.resist);
+        g.step(DT);
+        (hp, armour, resist, g.enemies[0].distance)
+    };
+    let mut plain = before_wave(5);
+    plain.start_wave();
+    let e = plain.spawn(0., 100., false);
+    let (hp, armour, resist) = (e.hp, e.armour, e.resist);
+    plain.step(DT);
+    let far = plain.enemies[0].distance;
+
+    assert_eq!(march(Curse::Life).0, hp * 2.);
+    assert_eq!(march(Curse::Armour).1, armour + 100.);
+    assert_eq!(march(Curse::Resist).2, resist + 0.3);
+    assert!(march(Curse::Swift).3 > far * 1.25);
+}
+
+#[test]
+fn a_chosen_omen_survives_reloading_in_the_middle_of_its_wave() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    p.run.as_mut().unwrap().wave = 4;
+    let offer = p.run.as_ref().unwrap().omens().unwrap();
+    assert!(p.run.as_mut().unwrap().choose_omen(Some(2)));
+    p.start_wave();
+    for _ in 0..30 {
+        p.step(DT);
+    }
+    let mut loaded = Profile::load(&p.save()).unwrap();
+    let g = loaded.run.as_ref().unwrap();
+    assert_eq!((g.wave, g.omen_pending()), (4, false));
+    assert_eq!(g.omens(), Some(offer));
+    loaded.start_wave();
+    assert_eq!(loaded.run.unwrap().omen(), Some(offer[2]));
+}
+
+#[test]
+fn a_run_saved_before_omens_still_loads_and_gets_the_offer() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.run.as_mut().unwrap().wave = 4;
+    let mut old: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
+    let run = old["run"].as_object_mut().unwrap();
+    run.remove("omen");
+    run.remove("omen_wave");
+    let loaded = Profile::load(&old.to_string()).unwrap();
+    assert!(loaded.run.unwrap().omen_pending());
+}
+
+/// A warband in wave 5 under a prize, or a normal wave 5.
+fn omen_wave_5(prize: Option<Prize>) -> Profile {
+    let mut p = Profile::new(11);
+    p.start_map(None);
+    p.place(0, 4);
+    let g = p.run.as_mut().unwrap();
+    g.wave = 4;
+    g.omen = prize.map(|prize| Omen { curse: Curse::Armour, prize });
+    g.omen_wave = 5;
+    p.start_wave();
+    p
+}
+
+/// One step in which everything on the road burns to death.
+fn burn(p: &mut Profile) -> Option<Report> {
+    for e in &mut p.run.as_mut().unwrap().enemies {
+        e.ignite = (1e9, 1.);
+    }
+    p.step(DT)
+}
+
+/// Items, and the share of them above common, from 4000 kills.
+fn haul(prize: Option<Prize>) -> (usize, f32) {
+    let mut p = omen_wave_5(prize);
+    for _ in 0..4000 {
+        p.run.as_mut().unwrap().spawn(0., 5., false);
+    }
+    burn(&mut p);
+    let found: Vec<Rarity> = p.pending.iter().filter_map(|l| match l { Loot::Item(i) => Some(i.rarity), _ => None }).collect();
+    let better = found.iter().filter(|&&r| r > Rarity::Normal).count();
+    (found.len(), better as f32 / found.len() as f32)
+}
+
+#[test]
+fn the_item_prizes_pay_what_they_promise() {
+    let (items, better) = haul(None);
+    assert!(haul(Some(Prize::Quantity)).0 > items);
+    assert!(haul(Some(Prize::Rarity)).1 > better * 1.2);
+}
+
+#[test]
+fn the_experience_prize_pays_a_quarter_more() {
+    let xp = |prize| {
+        let mut p = omen_wave_5(prize);
+        while burn(&mut p).is_none() {}
+        let m = &p.roster[0];
+        (1..m.level).map(|l| 200 * l).sum::<u32>() + m.xp
+    };
+    let plain = xp(None);
+    assert_eq!(xp(Some(Prize::Experience)), plain * 5 / 4);
+}

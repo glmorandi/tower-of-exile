@@ -89,6 +89,8 @@ pub(crate) enum Action {
     StartWave,
     /// Switch the selected Warden between shooting the leader and elites first.
     TargetOrder,
+    /// Accept one of the three omens, or None to refuse them.
+    Omen(Option<usize>),
     Speed(i32),
     Hire(usize),
     Dismiss(usize),
@@ -334,6 +336,12 @@ fn act(s: &mut Session, action: Action) {
             p.leave_map();
             (s.screen, s.stats) = (Screen::Maps, false);
         }
+        Action::Omen(pick) => {
+            if let Some(g) = p.run.as_mut() {
+                g.choose_omen(pick);
+            }
+        }
+        Action::StartWave if p.run.as_ref().is_some_and(|g| g.omen_pending()) => s.message = "Choose an omen or refuse them first.".into(),
         Action::StartWave => {
             if p.start_wave() {
                 let g = p.run.as_ref().unwrap();
@@ -481,6 +489,11 @@ fn keys(mut s: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>) {
             act(&mut s, Action::Pick(i));
         }
     }
+    for (key, pick) in [(KeyZ, Some(0)), (KeyX, Some(1)), (KeyC, Some(2)), (KeyV, None)] {
+        if keys.just_pressed(key) {
+            act(&mut s, Action::Omen(pick));
+        }
+    }
     if keys.just_pressed(KeyF) {
         act(&mut s, Action::Auto);
     }
@@ -555,6 +568,10 @@ fn pointer(
     }
 }
 
+fn auto_may_start(g: &sim::Game) -> bool {
+    g.phase == Phase::Build && g.wave > 0 && !g.wardens.is_empty() && !g.omen_pending()
+}
+
 /// Fixed timestep: speed runs more steps, so it never changes outcomes.
 fn advance(mut commands: Commands, time: Res<Time>, mut s: ResMut<Session>, mut fx: ResMut<view::Fx>) {
     if s.screen != Screen::Battle {
@@ -563,7 +580,7 @@ fn advance(mut commands: Commands, time: Res<Time>, mut s: ResMut<Session>, mut 
     }
     let s = &mut *s;
     // Auto-start waits a moment so loot can be seen, and never starts an unmanned map.
-    let ready = s.profile.auto && s.profile.run.as_ref().is_some_and(|g| g.phase == Phase::Build && g.wave > 0 && !g.wardens.is_empty());
+    let ready = s.profile.auto && s.profile.run.as_ref().is_some_and(auto_may_start);
     if ready {
         s.countdown -= time.delta_secs().min(0.1);
         if s.countdown <= 0. {
@@ -697,6 +714,18 @@ mod tests {
         assert!(irreversible(&p, Action::LeaveMap));
         p.run.as_mut().unwrap().phase = Phase::Lost;
         assert!(!irreversible(&p, Action::LeaveMap));
+    }
+
+    #[test]
+    fn auto_waves_wait_for_the_omen_answer() {
+        let mut p = Profile::new(7);
+        p.start_map(None);
+        p.place(0, 4);
+        let g = p.run.as_mut().unwrap();
+        g.wave = 4;
+        assert!(!auto_may_start(g));
+        g.choose_omen(None);
+        assert!(auto_may_start(g));
     }
 
     #[test]

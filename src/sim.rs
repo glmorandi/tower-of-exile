@@ -231,6 +231,43 @@ pub enum Phase {
     Lost,
 }
 
+/// The waves that can be made harder for a prize.
+const OMEN_WAVES: [u32; 2] = [5, 15];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Curse {
+    Life,
+    Swift,
+    Armour,
+    Resist,
+}
+
+impl Curse {
+    pub fn name(self) -> &'static str {
+        ["+100% monster life", "+30% monster speed", "+100 monster armour", "+30% monster resistances"][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Prize {
+    Rarity,
+    Quantity,
+    Experience,
+}
+
+impl Prize {
+    pub fn name(self) -> &'static str {
+        ["+50% item rarity", "+10% item quantity", "+25% experience"][self as usize]
+    }
+}
+
+/// A harder wave and what it pays.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Omen {
+    pub curse: Curse,
+    pub prize: Prize,
+}
+
 /// One run of one map.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Game {
@@ -283,6 +320,11 @@ pub struct Game {
     pub terrains: Vec<(usize, Terrain)>,
     #[serde(default)]
     pub family: Option<Family>,
+    /// The omen accepted for wave `omen_wave`; None there means all were refused.
+    #[serde(default)]
+    pub omen: Option<Omen>,
+    #[serde(default)]
+    pub omen_wave: u32,
     seed: u64,
 }
 
@@ -347,7 +389,7 @@ impl Game {
             tier, mods, gold: 200, lives: 100, wave: 0, phase: Phase::Build,
             wardens: Vec::new(), enemies: Vec::new(), kills: 0, elite_kills: 0,
             effects: Vec::new(), zones: Vec::new(), minions: Vec::new(), blasts: Vec::new(), to_spawn: 0, spawn_in: 0., elite_next: false,
-            terrains: Vec::new(), spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false, family: None,
+            terrains: Vec::new(), spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, omen: None, omen_wave: 0, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false, family: None,
         }
     }
 
@@ -371,6 +413,45 @@ impl Game {
             parts.push("a BOSS".into());
         }
         parts.join(" + ")
+    }
+
+    /// The three omens on offer before the next wave, if it takes one.
+    pub fn omens(&self) -> Option<[Omen; 3]> {
+        let wave = self.wave + 1;
+        if self.phase != Phase::Build || !OMEN_WAVES.contains(&wave) {
+            return None;
+        }
+        // Drawn from a copy, so it survives reloading and leaves the run's rolls alone.
+        let mut seed = (self.seed ^ u64::from(wave).wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1;
+        let mut curses = [Curse::Life, Curse::Swift, Curse::Armour, Curse::Resist];
+        let mut prizes = [Prize::Rarity, Prize::Quantity, Prize::Experience];
+        for i in 0..3 {
+            curses.swap(i, i + (roll(&mut seed) * (4 - i) as f32) as usize);
+            prizes.swap(i, i + (roll(&mut seed) * (3 - i) as f32) as usize);
+        }
+        Some(std::array::from_fn(|i| Omen { curse: curses[i], prize: prizes[i] }))
+    }
+
+    /// An offer is waiting for an answer.
+    pub fn omen_pending(&self) -> bool {
+        self.omens().is_some() && self.omen_wave != self.wave + 1
+    }
+
+    /// Accepts one of the offered omens, or refuses them all with None.
+    pub fn choose_omen(&mut self, pick: Option<usize>) -> bool {
+        let Some(offer) = self.omens() else { return false };
+        self.omen = pick.and_then(|i| offer.get(i).copied());
+        self.omen_wave = self.wave + 1;
+        true
+    }
+
+    /// The omen on the current wave.
+    pub fn omen(&self) -> Option<Omen> {
+        self.omen.filter(|_| self.omen_wave == self.wave)
+    }
+
+    fn cursed(&self, curse: Curse) -> bool {
+        self.omen().is_some_and(|o| o.curse == curse)
     }
 
     pub fn spot(&self, spot: usize) -> (f32, f32) {
@@ -459,8 +540,9 @@ impl Game {
 
     pub fn spawn(&mut self, along: f32, hp: f32, elite: bool) -> &mut Enemy {
         let hp = if self.has(MapMod::Sturdy) { hp * 1.4 } else { hp };
-        let armour = if self.has(MapMod::Armoured) { 40. } else { 0. } + if elite { 50. } else { 0. };
-        let resist = if elite { 0.2 } else { 0. };
+        let hp = if self.cursed(Curse::Life) { hp * 2. } else { hp };
+        let armour = if self.has(MapMod::Armoured) { 40. } else { 0. } + if elite { 50. } else { 0. } + if self.cursed(Curse::Armour) { 100. } else { 0. };
+        let resist = if elite { 0.2 } else { 0. } + if self.cursed(Curse::Resist) { 0.3 } else { 0. };
         self.add(Enemy { distance: along, hp, max_hp: hp, elite, armour, resist, stun_in: 3., ..Default::default() })
     }
 
@@ -907,6 +989,7 @@ impl Game {
             Some(Trigger::Breach(share)) => Some(share),
             _ => None,
         });
+        let speed = SPEED * if self.cursed(Curse::Swift) { 1.3 } else { 1. };
         for e in &mut self.enemies {
             if e.hp <= 0. {
                 continue;
@@ -920,7 +1003,7 @@ impl Game {
             let was = e.distance;
             if boss || e.frozen <= 0. {
                 let pace = if boss { 0.6 } else if e.family == Some(Family::Runners) { RUNNER_SPEED } else { 1. };
-                e.distance += SPEED * pace * (1. - slow) * dt;
+                e.distance += speed * pace * (1. - slow) * dt;
             }
             e.frozen -= dt;
             e.thaw -= dt;

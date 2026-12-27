@@ -108,3 +108,9 @@ A skill's own slow adds to other slows, up to 75%.
 
 ## Terrain
 61. Each map marks two spots. Watchtower: +1 m range, −25% attack speed. Shrine: +50% aura and curse effect, −25% damage. Crypt: kills explode for 15%, −0.75 m range. Pinnacle and endless maps have terrain too; runs saved before it have none.
+
+## Omens
+61. The owner gave "+100% life for +50% rarity" and "+10% quantity" as examples. The other difficulties (+30% speed, +100 armour, +30% resistance) and the +25% XP prize are ours.
+62. "+50% item rarity" makes Magic and Rare 50% likelier and leaves Unique alone, like map modifiers.
+63. Omens are offered on every map kind, at waves 5 and 15 only, endless included.
+64. No difficulty adds monsters, so an omen pays no extra gold.

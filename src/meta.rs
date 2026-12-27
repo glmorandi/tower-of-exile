@@ -1,6 +1,6 @@
 //! Everything that persists between maps: roster, loot, gems, maps, saving.
 use crate::data::*;
-use crate::sim::{Attack, Chains, Effect, Fighter, Game, Phase, roll};
+use crate::sim::{Attack, Chains, Effect, Fighter, Game, Phase, Prize, roll};
 use serde::{Deserialize, Serialize};
 
 pub const ROSTER: usize = 20;
@@ -911,6 +911,10 @@ impl Profile {
         (tier, game.mods.len() as u32, game.kind)
     }
 
+    fn prize(&self, prize: Prize) -> bool {
+        self.run.as_ref().and_then(|g| g.omen()).is_some_and(|o| o.prize == prize)
+    }
+
     fn drop_loot(&mut self, at: (f32, f32), elite: bool, boss: bool) {
         let (tier, mods, kind) = self.loot_tier();
         let quantity = 1. + 0.2 * mods as f32;
@@ -918,7 +922,8 @@ impl Profile {
         if boss {
             return self.boss_loot(at, tier, kind, mods);
         }
-        if self.chance(0.01 * loot) || elite {
+        let items = if self.prize(Prize::Quantity) { 1.1 } else { 1. };
+        if self.chance(0.01 * loot * items) || elite {
             let item = self.roll_item(tier, if elite { Rarity::Magic } else { Rarity::Normal }, mods);
             self.fall(at, Loot::Item(item));
         }
@@ -994,6 +999,7 @@ impl Profile {
         let mut report = Report::default();
 
         let xp = (kills + 49 * elites + 199 * bosses) * tier * (10 + self.rank(8)) / 10;
+        let xp = if self.prize(Prize::Experience) { xp * 5 / 4 } else { xp };
         for m in self.roster.iter_mut().filter(|m| fielded.contains(&m.id)) {
             m.xp += xp;
             while m.level < LEVEL_CAP && m.xp >= 200 * m.level {
@@ -1179,7 +1185,15 @@ impl Profile {
         // Modifiers never add to the unique chance.
         let base = self.random(1000);
         let r = if base >= 995 { base } else { (base + 30 * mods as usize).min(994) };
-        let rarity = match r { 0..=599 => Rarity::Normal, 600..=899 => Rarity::Magic, 900..=994 => Rarity::Rare, _ => Rarity::Unique }.max(floor);
+        // The rarity omen makes Magic and Rare 50% likelier; uniques stay as they were.
+        let (magic, rare) = if self.prize(Prize::Rarity) { (400, 853) } else { (600, 900) };
+        let rarity = match r {
+            995.. => Rarity::Unique,
+            _ if r >= rare => Rarity::Rare,
+            _ if r >= magic => Rarity::Magic,
+            _ => Rarity::Normal,
+        }
+        .max(floor);
         if rarity == Rarity::Unique {
             let which = DROP_UNIQUES[self.random(DROP_UNIQUES.len())];
             return self.unique(which, tier);
