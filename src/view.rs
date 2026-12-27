@@ -191,6 +191,12 @@ impl List {
         self.0.push(Draw { image: image.clone(), at, size: Vec2::splat(size * M), tint: Color::WHITE, z, angle: 0., flip: false });
         self.0.last_mut().unwrap()
     }
+
+    /// A contact shadow under something `width` meters wide, standing on `feet`.
+    fn shadow(&mut self, art: &Art, feet: Vec2, width: f32) {
+        let d = self.add(&art.glow, feet, 1., 2.95);
+        (d.size, d.tint) = (Vec2::new(width, width * 0.45) * M, Color::BLACK);
+    }
 }
 
 /// Rocks, dead trees and bones, placed the same way every time and clear of the road and spots.
@@ -275,6 +281,7 @@ fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
     for m in &game.minions {
         let p = sim::point_at(game.layout, m.distance);
         let at = world(p) + Vec2::Y * (t * 9. + m.distance * 7.).sin() * 0.03 * M;
+        list.shadow(art, at - Vec2::Y * 0.18 * M, 0.75);
         list.add(&art.glow, at, 0.8, 3.4).tint = damage_color(m.attack.kind).with_alpha(0.35);
         let d = list.add(&art.skeleton, at + Vec2::Y * 0.1 * M, 0.55, 3.5);
         d.tint = damage_color(m.attack.kind).mix(&Color::WHITE, 0.6);
@@ -284,7 +291,11 @@ fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
         let ahead = sim::point_at(game.layout, e.distance + 0.2);
         let across = (world(ahead) - world((e.x, e.y))).perp().normalize_or_zero();
         let side = if e.boss.is_some() { 0. } else { e.lane * 0.6 * M };
-        let at = world((e.x, e.y)) + across * side + Vec2::Y * ((t * 10. + e.distance * 9.).sin().abs() * 0.05) * M;
+        let feet = world((e.x, e.y)) + across * side;
+        // The hop leaves the shadow on the ground.
+        let at = feet + Vec2::Y * ((t * 10. + e.distance * 9.).sin().abs() * 0.05) * M;
+        let (drop, width) = if e.boss.is_some() { (0.45, 2.) } else if e.elite { (0.35, 1.3) } else { (0.22, 0.75) };
+        list.shadow(art, feet - Vec2::Y * drop * M, width);
         let status = if e.frozen > 0. {
             Some(Color::srgb(0.45, 0.75, 1.))
         } else if e.ignite.1 > 0. {
