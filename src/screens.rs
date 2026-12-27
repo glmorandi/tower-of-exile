@@ -113,6 +113,7 @@ fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
                 button(r, "Play the tutorial", Action::Tutorial(Some(0)), false);
             }
         });
+        label(c, format!("v{}", env!("CARGO_PKG_VERSION")), 12., DIM);
     });
 }
 
