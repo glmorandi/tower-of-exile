@@ -85,6 +85,9 @@ A skill's own slow adds to other slows, up to 75%.
 53. Enemy life is now also ×(1 + 0.1 × (tier − 1)), up to ×2.5; pinnacle life is ×1.1 (was ×1.5). Set against the automated player, to offset the new power.
 54. Pixel art is drawn from text in `src/art.rs`: original, with no asset files. Sound effects are synthesised at startup (`src/sfx.rs`).
 
+## Target order
+61. The order is kept on the mercenary (not on the map), defaults to front, and is changed only from the battle bar between waves. "Elite/boss" treats both alike: the one furthest along is shot first.
+
 ## Where the game differs from the design notes
 56. A full stash turns every new non-unique drop into shards; the design held magic and rare ones until the wave ended.
 57. Dropped maps have 0–3 modifiers and no rarity; only the Augment orb adds a fourth.

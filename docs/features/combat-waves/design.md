@@ -7,7 +7,9 @@ Monsters walk a fixed path toward your gate; Wardens placed beside it attack on 
 ## Rules
 1. Wardens stand on fixed build spots. Placing one costs gold; at most the cap can be on the field.
 2. Between waves you may move Wardens freely and change gear, gems and passives. During a wave you have no controls.
-3. Each Warden targets the enemy in range that is furthest along the path.
+3. Each Warden has a target order, chosen between waves: **front** (default), the enemy in range that is furthest along the path; or **elite/boss**, an elite or boss in range first (furthest along among them), else the front.
+   - The order picks where single shots, projectiles, jumps, areas and ground land, and where minions rise. Burst skills hit everything in range anyway; auras and curses aim at nothing.
+   - Elites and bosses spawn behind the pack, so minions raised beside one miss the monsters already ahead of it.
 4. Damage is physical, fire, cold, lightning or poison. Enemy armour reduces physical by `armour / (armour + 100)`; resistances reduce the other types by their percentage. Both cap at 75%.
 5. An enemy that reaches the gate costs 1 life (elite 10). At 0 lives the map is lost.
 6. The player starts the next wave; there is no timer. Game speed can be set from 1x to 10x, at any time, without changing outcomes.
@@ -31,7 +33,7 @@ All [ASSUMPTION], not playtested.
 | Elites | 1 on every 5th wave, 40× HP | | |
 
 ## Edge cases
-- Two enemies equally far along: attack the one with less HP.
+- Two enemies of the same priority equally far along: attack the one with less HP.
 - Quitting mid-wave: see [maps](../maps/design.md).
 
 ## Open questions
@@ -42,3 +44,4 @@ All [ASSUMPTION], not playtested.
 - 2026-12-27: packed waves (count, HP, gold, lives), multi-hit base attacks, meters as unit.
 - 2026-12-27: no input in waves, poison, enemy debuffs; attack stats moved to skill gems, tier scaling to maps.
 - 2026-12-27: 1x–10x speed control; Warden cap confirmed.
+- 2026-12-27: target order per Warden (front or elite/boss). If playtests show front is always enough, remove it.
