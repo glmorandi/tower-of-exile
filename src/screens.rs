@@ -204,6 +204,9 @@ fn maps(ui: &mut ChildSpawnerCommands, s: &Session) {
                 for m in &map.mods {
                     label(c, format!("- {}", m.name()), 14., Color::WHITE);
                 }
+                if let Some(family) = map.family {
+                    label(c, format!("! {}", family.warning()), 14., BAD);
+                }
                 row(c, |r| {
                     colored(r, "Run", Action::StartMap(Some(i)), GO);
                     for (orb, name) in ORBS.iter().enumerate().take(2) {

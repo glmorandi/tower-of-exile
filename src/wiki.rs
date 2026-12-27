@@ -117,6 +117,14 @@ fn enemies(ui: &mut ChildSpawnerCommands, art: &Art) {
         for (image, name) in art.foes.iter().zip(["Ghoul", "Imp", "Beetle"]) {
             card(image.clone(), name, EDGE, &["The bulk of every wave.", "Costs 1 life if it gets through."]);
         }
+        card(art.runner.clone(), "Runner", EDGE, &[
+            "On some maps, 3 in 10 of each wave. 60% life, 60% faster.",
+            "Costs 1 life.",
+        ]);
+        card(art.splitter.clone(), "Splitter", EDGE, &[
+            "On some maps, 3 in 10 of each wave. Splits in two with 40% of its life each.",
+            "Each half costs 1 life and gives no gold, XP or loot.",
+        ]);
         card(art.brute.clone(), "Elite brute", CHOSEN, &[
             "Ends every 5th wave. 40x life, 50 armour, 20% resistance.",
             "Every 10th wave it stuns Wardens within 3 m.",
