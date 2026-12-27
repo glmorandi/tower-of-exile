@@ -297,7 +297,7 @@ fn act(s: &mut Session, action: Action) {
         }
         Action::LeaveMap => {
             p.leave_map();
-            s.screen = Screen::Maps;
+            (s.screen, s.stats) = (Screen::Maps, false);
         }
         Action::StartWave => {
             if p.start_wave() {
@@ -313,7 +313,7 @@ fn act(s: &mut Session, action: Action) {
         }
         Action::LeaveThen(screen) => {
             p.leave_map();
-            (s.screen, s.page) = (screen, 0);
+            (s.screen, s.page, s.stats) = (screen, 0, false);
         }
         Action::Mute => p.muted = !p.muted,
         Action::Auto => {
