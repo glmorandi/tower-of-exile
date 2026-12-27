@@ -384,6 +384,12 @@ pub(crate) const FIELD_SIZE: Vec2 = Vec2::new(32., 20.);
 /// Terrain pixels per meter, close to the density of the sprites.
 const PPM: f32 = 16.;
 
+/// Light left at a point: full over the map, fading into the dark beyond it.
+pub(crate) fn daylight(p: Vec2) -> f32 {
+    let outside = p.distance(p.clamp(Vec2::ZERO, Vec2::new(crate::sim::WIDTH, crate::sim::HEIGHT)));
+    1. - 0.5 * ((outside + 0.5) / 3.5).min(1.)
+}
+
 pub(crate) fn road_distance(layout: usize, p: Vec2) -> f32 {
     LAYOUTS[layout].path.windows(2).map(|s| {
         let (a, b) = (Vec2::from(s[0]), Vec2::from(s[1]));
@@ -447,7 +453,8 @@ fn field(layout: usize) -> Image {
                 let shade: i16 = match hash(x, y) { h if h > 0.993 => 24, h if h > 0.9 => 5, h if h < 0.1 => -5, _ => 0 };
                 base.map(|c| (c as i16 + shade).clamp(0, 255) as u8)
             };
-            pixels.extend(rgb);
+            let light = daylight(p);
+            pixels.extend(rgb.map(|c| (c as f32 * light) as u8));
             pixels.push(255);
         }
     }

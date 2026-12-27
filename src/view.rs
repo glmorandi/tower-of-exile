@@ -205,24 +205,30 @@ fn scenery(list: &mut List, art: &Art, layout: usize) {
             if h.is_multiple_of(4) && clear {
                 let kind = (h / 4 % 4) as usize;
                 let size = [0.7, 1.0, 0.55, 0.6][kind];
-                list.add(&art.decor[kind], world(at), size, 1.).tint = Color::srgba(1., 1., 1., 0.7);
+                let light = art::daylight(at.into());
+                list.add(&art.decor[kind], world(at), size, 1.).tint = Color::srgba(light, light, light, 0.7);
             }
         }
     }
 }
 
-fn terrain(list: &mut List, art: &Art, game: &Game) {
+fn terrain(list: &mut List, art: &Art, game: &Game, time: f32) {
     let field = list.add(&art.fields[game.layout], world((art::FIELD_MIN + art::FIELD_SIZE / 2.).into()), 1., 0.);
     field.size = art::FIELD_SIZE * M;
     let path = LAYOUTS[game.layout].path;
     scenery(list, art, game.layout);
+    // The portal and the keep throw their own light on the road.
+    for (i, (at, tint)) in [(path[0], Color::srgb(0.65, 0.3, 0.95)), (path[path.len() - 1], Color::srgb(1., 0.65, 0.25))].into_iter().enumerate() {
+        let flicker = (time * 7. + i as f32 * 2.).sin() * (time * 3.1).sin() * 0.03;
+        list.add(&art.glow, world(at), 3.2, 0.8).tint = tint.with_alpha(0.22 + flicker);
+    }
     list.add(&art.gate, world(path[0]) + Vec2::new(0.1, 0.2) * M, 1.3, 2.);
     list.add(&art.keep, world(path[path.len() - 1]) + Vec2::new(-0.1, 0.25) * M, 1.4, 2.);
 }
 
 fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
-    terrain(list, art, game);
     let t = fx.time;
+    terrain(list, art, game, t);
     let selected = s.profile.roster.get(s.merc).map(|m| m.id);
     for (i, &spot) in LAYOUTS[game.layout].spots.iter().enumerate() {
         let taken = game.wardens.iter().any(|w| w.spot == i);
