@@ -351,7 +351,8 @@ fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
         };
         d.flip = ahead.0 < e.x;
         if let Some(c) = status {
-            d.tint = c;
+            // Softened, or green foes under a red or blue tint turn nearly black.
+            d.tint = c.mix(&Color::WHITE, 0.35);
         }
         if e.boss.is_some() || (e.elite && e.hp < e.max_hp) {
             let width = if e.boss.is_some() { 1.4 } else { 0.8 };
