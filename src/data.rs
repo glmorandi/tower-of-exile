@@ -553,6 +553,10 @@ pub const BASES: [(&str, u8); 15] = [
 impl Skill {
     /// What it does, in a few words.
     pub fn blurb(&self) -> String {
+        format!("{} ({})", self.name, self.how())
+    }
+
+    pub fn how(&self) -> String {
         let how = match self.shape {
             Shape::Projectile(n) => format!("shot that pierces {n}"),
             Shape::Area(_) => "blast on a target".into(),
@@ -564,6 +568,6 @@ impl Skill {
             Shape::Summon(n) => format!("raises up to {n} minions"),
         };
         let push = if self.innate.iter().any(|m| matches!(m, Mod::Knockback(_))) { ", knocks back" } else { "" };
-        format!("{} ({how}{push})", self.name)
+        format!("{how}{push}")
     }
 }
