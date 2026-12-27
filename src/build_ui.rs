@@ -332,7 +332,7 @@ pub(crate) fn tree(ui: &mut ChildSpawnerCommands, s: &Session) {
             }
         });
         row(c, |r| {
-            button(r, "Reset all", Action::Respec, false);
+            guarded(r, "Reset all", Action::Respec, s.confirm);
             button(r, format!("Zoom {}x", s.zoom), Action::Zoom, s.zoom > 1);
         });
     });

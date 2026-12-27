@@ -7,6 +7,7 @@ use bevy::ui_widgets::Button;
 pub(crate) const IDLE: Color = Color::srgb(0.21, 0.2, 0.27);
 pub(crate) const CHOSEN: Color = Color::srgb(0.52, 0.4, 0.1);
 pub(crate) const GO: Color = Color::srgb(0.17, 0.42, 0.22);
+pub(crate) const DANGER: Color = Color::srgb(0.55, 0.14, 0.14);
 pub(crate) const PANEL: Color = Color::srgba(0.12, 0.11, 0.16, 0.94);
 pub(crate) const EDGE: Color = Color::srgb(0.4, 0.37, 0.48);
 pub(crate) const GOLD: Color = Color::srgb(0.95, 0.8, 0.35);
@@ -42,6 +43,15 @@ pub(crate) fn colored(parent: &mut ChildSpawnerCommands, value: impl Into<String
 
 pub(crate) fn button(parent: &mut ChildSpawnerCommands, value: impl Into<String>, action: Action, chosen: bool) {
     colored(parent, value, action, if chosen { CHOSEN } else { IDLE });
+}
+
+/// A button for an irreversible action: it turns red and asks before acting.
+pub(crate) fn guarded(parent: &mut ChildSpawnerCommands, value: &str, action: Action, confirm: Option<Action>) {
+    if confirm == Some(action) {
+        colored(parent, format!("Confirm: {value}?"), action, DANGER);
+    } else {
+        button(parent, value, action, false);
+    }
 }
 
 /// Lightens the button under the pointer.

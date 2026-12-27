@@ -237,7 +237,7 @@ fn roster(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     text(ui, format!("Your Wardens ({}/20)", p.roster.len()));
     paged(ui, s.page, p.roster.len(), PAGE, |r, i| {
         button(r, "Build", Action::Open(i), false);
-        button(r, "Dismiss", Action::Dismiss(i), false);
+        guarded(r, "Dismiss", Action::Dismiss(i), s.confirm);
         icon(r, art.warden(p.roster[i].class), 44.);
         prose(r, describe(&p.roster[i]));
     });
@@ -258,8 +258,8 @@ fn stash(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     row(ui, |r| {
         text(r, format!("Stash {}/{}", p.stash.len(), p.stash_limit()));
         button(r, format!("New drops: keep {} and better", p.filter.name()), Action::Filter, false);
-        button(r, "Salvage all Common", Action::SalvageBelow(Rarity::Magic), false);
-        button(r, "Salvage all but Rare", Action::SalvageBelow(Rarity::Rare), false);
+        guarded(r, "Salvage all Common", Action::SalvageBelow(Rarity::Magic), s.confirm);
+        guarded(r, "Salvage all but Rare", Action::SalvageBelow(Rarity::Rare), s.confirm);
     });
     // Best first.
     let mut order: Vec<usize> = (0..p.stash.len()).collect();
@@ -391,7 +391,7 @@ fn battle(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
             button(r, if s.profile.auto { "Auto waves: on" } else { "Auto waves: off" }, Action::Auto, s.profile.auto);
             button(r, if s.profile.muted { "Sound: off" } else { "Sound: on" }, Action::Mute, false);
             button(r, "Stats (Tab)", Action::Stats, s.stats);
-            button(r, "Leave map", Action::LeaveMap, false);
+            guarded(r, "Leave map", Action::LeaveMap, s.confirm);
         });
     });
 }
