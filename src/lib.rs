@@ -264,12 +264,20 @@ fn irreversible(p: &Profile, action: Action) -> bool {
     }
 }
 
+/// Arms an irreversible action on its first press. Any other action disarms it.
+fn held(s: &mut Session, action: Action) -> bool {
+    let first = s.confirm.take() != Some(action) && irreversible(&s.profile, action);
+    if first {
+        s.confirm = Some(action);
+        s.message = "This can't be undone. Press the button again to confirm.".into();
+    }
+    first
+}
+
 fn act(s: &mut Session, action: Action) {
     s.message.clear();
     s.dirty = true;
-    if s.confirm.take() != Some(action) && irreversible(&s.profile, action) {
-        s.confirm = Some(action);
-        s.message = "This can't be undone. Press the button again to confirm.".into();
+    if held(s, action) {
         return;
     }
     let merc = s.merc;
@@ -685,5 +693,17 @@ mod tests {
         assert!(irreversible(&p, Action::LeaveMap));
         p.run.as_mut().unwrap().phase = Phase::Lost;
         assert!(!irreversible(&p, Action::LeaveMap));
+    }
+
+    #[test]
+    fn only_the_same_press_twice_goes_through() {
+        let mut s = Session { profile: Profile::new(7), screen: Screen::Roster, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message: String::new(), dirty: false, stats: false, confirm: None, from_title: false, pending: 0., sounds: Vec::new(), banner: None, countdown: 0. };
+        assert!(held(&mut s, Action::Dismiss(1)));
+        assert!(!held(&mut s, Action::Dismiss(1)));
+        // Another row, or anything else in between, asks again.
+        assert!(held(&mut s, Action::Dismiss(1)));
+        assert!(held(&mut s, Action::Dismiss(2)));
+        assert!(!held(&mut s, Action::Go(Screen::Stash)));
+        assert!(held(&mut s, Action::Dismiss(2)));
     }
 }
