@@ -230,13 +230,18 @@ fn maps(ui: &mut ChildSpawnerCommands, s: &Session) {
     }
 }
 
-fn describe(m: &crate::meta::Merc) -> String {
+/// A mercenary as two lines: who they are, in the rarity colour, then what they bring.
+fn describe(parent: &mut ChildSpawnerCommands, m: &crate::meta::Merc) {
     let traits: Vec<_> = m.traits.iter().map(|&t| TRAITS[t].name).collect();
     let sockets: Vec<_> = m.slots.iter().map(|sl| sl.supports.len().to_string()).collect();
-    format!(
-        "{} {} {} lv {} | +{:.1}%/level | skills {} (sockets {}) {}",
-        ["Common", "Rare", "Elite"][m.rarity as usize], m.class.name(), m.name, m.level, m.growth * 100., m.slots.len(), sockets.join("/"), traits.join(", "),
-    )
+    let tint = [Rarity::Normal, Rarity::Rare, Rarity::Unique].map(rarity_color)[m.rarity as usize];
+    parent.spawn(Node { flex_direction: FlexDirection::Column, flex_basis: px(300), flex_grow: 1., ..default() }).with_children(|c| {
+        label(c, format!("{} | {} {}, level {}", m.name, ["Common", "Rare", "Elite"][m.rarity as usize], m.class.name(), m.level), 16., tint);
+        label(c, format!("+{:.1}%/level | skills {} (sockets {})", m.growth * 100., m.slots.len(), sockets.join("/")), 13., DIM);
+        if !traits.is_empty() {
+            label(c, traits.join(", "), 13., Color::WHITE);
+        }
+    });
 }
 
 fn roster(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
@@ -246,7 +251,7 @@ fn roster(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
         button(r, "Build", Action::Open(i), false);
         guarded(r, "Dismiss", Action::Dismiss(i), s.confirm);
         icon(r, art.warden(p.roster[i].class), 44.);
-        prose(r, describe(&p.roster[i]));
+        describe(r, &p.roster[i]);
     });
 }
 
@@ -256,7 +261,7 @@ fn recruits(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     paged(ui, s.page, p.recruits.len(), PAGE, |r, i| {
         button(r, format!("Hire ({})", p.recruits[i].price()), Action::Hire(i), false);
         icon(r, art.warden(p.recruits[i].class), 44.);
-        prose(r, describe(&p.recruits[i]));
+        describe(r, &p.recruits[i]);
     });
 }
 
