@@ -2,6 +2,7 @@
 use crate::sim::Phase;
 use crate::ui::*;
 use crate::{Action, Screen, Session};
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
 struct Step {
@@ -59,11 +60,15 @@ pub(crate) fn card(ui: &mut ChildSpawnerCommands, s: &Session) {
     let Some(step) = STEPS.get(at as usize) else { return };
     let last = at as usize + 1 == STEPS.len();
     let mut node = Node { align_self: AlignSelf::Center, flex_direction: FlexDirection::Column, row_gap: px(4), width: px(680), max_width: percent(100), padding: px(10).all(), border: px(2).all(), border_radius: BorderRadius::all(px(8)), ..default() };
-    // Over the map it takes the top right corner, where there are no spots to hide.
-    if s.screen == Screen::Battle {
-        (node.position_type, node.top, node.right, node.width) = (PositionType::Absolute, px(66), px(8), px(480));
+    // Each floating place is one the screen leaves empty: beside the spots, beside the tree, under the lists.
+    match s.screen {
+        Screen::Battle => (node.position_type, node.top, node.right, node.width) = (PositionType::Absolute, px(66), px(8), px(480)),
+        Screen::Tree => (node.position_type, node.top, node.left, node.width) = (PositionType::Absolute, px(200), px(8), px(300)),
+        Screen::Gear | Screen::Gems | Screen::Spec => (node.position_type, node.bottom, node.right, node.width) = (PositionType::Absolute, px(8), px(8), px(480)),
+        _ => {}
     }
-    ui.spawn((node, BackgroundColor(PANEL), BorderColor::all(GOLD))).with_children(|c| {
+    // Hovered makes taps on the card stop here instead of reaching the map or tree under it.
+    ui.spawn((node, Hovered::default(), BackgroundColor(PANEL), BorderColor::all(GOLD))).with_children(|c| {
         label(c, format!("Tutorial {}/{}: {}", at + 1, STEPS.len(), step.title), 16., GOLD);
         label(c, step.body, 14., Color::WHITE);
         row(c, |r| {

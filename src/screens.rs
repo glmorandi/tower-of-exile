@@ -61,9 +61,13 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
             return title(root, &s, &art);
         }
         let column = Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() };
+        // Where the card would push or cover what it explains, it floats above the screen.
+        let floating = matches!(s.screen, Screen::Battle | Screen::Gear | Screen::Gems | Screen::Tree | Screen::Spec);
         root.spawn(column.clone()).with_children(|top| {
             header(top, &s, &art);
-            tutorial::card(top, &s);
+            if !floating {
+                tutorial::card(top, &s);
+            }
         });
         root.spawn(column).with_children(|body| match s.screen {
             Screen::Title => {}
@@ -80,6 +84,10 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
             Screen::Wiki(section) => wiki(body, section, s.page, &art),
             Screen::Battle => battle(body, &s, &art),
         });
+        // Spawned last so that it is drawn on top.
+        if floating {
+            tutorial::card(root, &s);
+        }
     });
 }
 
