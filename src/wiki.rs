@@ -105,7 +105,7 @@ fn enemies(ui: &mut ChildSpawnerCommands, art: &Art) {
     label(ui, "Life grows with the wave and the map tier. Armour reduces physical damage, resistance the other kinds.", 14., DIM);
     columns(ui, |cols| {
         let mut card = |image: Handle<Image>, name: &str, edge: Color, lines: &[&str]| {
-            panel(cols, 280., edge, |c| {
+            panel(cols, 225., edge, |c| {
                 row(c, |r| {
                     icon(r, image, 36.);
                     label(r, name, 16., GOLD);
