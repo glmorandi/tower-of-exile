@@ -1187,8 +1187,11 @@ fn load_report() {
             }
         }
         g.start_wave();
+        let splitters = std::env::var("TOE_SPLITTERS").is_ok();
         for i in 0..count {
-            g.spawn(path_length(0) * 0.6 * i as f32 / count as f32, hp, false);
+            let e = g.spawn(path_length(0) * 0.6 * i as f32 / count as f32, hp, false);
+            // The map's share: the last 3 of every 10.
+            e.family = (splitters && i % 10 >= 7).then_some(Family::Splitters);
         }
         let (mut times, mut shots, mut peak) = (Vec::new(), 0, 0);
         while g.phase == Phase::Wave && times.len() < 60 * 120 {
