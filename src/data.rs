@@ -435,7 +435,6 @@ pub const UNIQUES: [Unique; 21] = [
     unique("Widow's Lantern", 4, "finishes and bursts the wounded", &[Mod::Cull(0.12), Mod::Explode(0.12)]),
 ];
 
-/// (name, what it gives per rank, ranks)
 /// The skill tree's branches, each listed from its root.
 pub const COMMANDER_BRANCHES: [(&str, [usize; 3]); 3] = [("Defense", [1, 2, 0]), ("Spoils", [3, 4, 7]), ("Warband", [8, 5, 6])];
 
@@ -444,6 +443,7 @@ pub fn commander_parent(node: usize) -> Option<usize> {
     COMMANDER_BRANCHES.iter().find_map(|(_, path)| path.windows(2).find(|w| w[1] == node).map(|w| w[0]))
 }
 
+/// (name, what it gives per rank, ranks)
 pub const COMMANDER: [(&str, &str, u8); 9] = [
     ("Extra post", "+1 Warden on the field", 1),
     ("War chest", "+50 starting gold", 3),
