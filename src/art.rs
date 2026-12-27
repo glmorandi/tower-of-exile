@@ -131,6 +131,28 @@ pub const BEETLE: &[&str] = &[
     "..k.kPPk.k..",
     ".....kk.....",
 ];
+pub const RUNNER: &[&str] = &[
+    ".........oo.",
+    "........ooko",
+    ".......oooo.",
+    "..y...ooo...",
+    "...yyooooyy.",
+    "....ooo.....",
+    "...oooo.....",
+    "..oo..oo....",
+    ".oo....oo...",
+    "oo......n...",
+];
+pub const SPLITTER: &[&str] = &[
+    "..cc....cc..",
+    ".cccc..cccc.",
+    "cckcc..cckcc",
+    "cccccbbccccc",
+    "cccccbbccccc",
+    "cbccc..cccbc",
+    "cbbcc..ccbbc",
+    ".bbbb..bbbb.",
+];
 pub const BRUTE: &[&str] = &[
     "..w........w..",
     "..ww......ww..",
@@ -478,6 +500,8 @@ pub(crate) struct Art {
     wardens: [Handle<Image>; 4],
     /// Ghoul, imp, beetle.
     pub foes: [Handle<Image>; 3],
+    pub runner: Handle<Image>,
+    pub splitter: Handle<Image>,
     pub brute: Handle<Image>,
     pub boss: Handle<Image>,
     pub skeleton: Handle<Image>,
@@ -507,6 +531,8 @@ pub(crate) fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         wardens: [RANGER, MAGE, WARRIOR, TEMPLAR].map(|r| add(draw(r))),
         foes: [GHOUL, IMP, BEETLE].map(|r| add(draw(r))),
         brute: add(draw(BRUTE)),
+        runner: add(draw(RUNNER)),
+        splitter: add(draw(SPLITTER)),
         boss: add(draw(BOSS)),
         skeleton: add(draw(SKELETON)),
         slots: [WEAPON, ARMOUR, AMULET, RING, RELIC].map(|r| add(draw(r))),
