@@ -65,6 +65,8 @@ pub(crate) struct Session {
     pub dirty: bool,
     /// The statistics overlay is open over the map.
     pub stats: bool,
+    /// An irreversible action waiting for its second press.
+    pub confirm: Option<Action>,
     /// The wiki was opened from the title, so Esc returns there.
     from_title: bool,
     pending: f32,
@@ -76,7 +78,7 @@ pub(crate) struct Session {
 }
 
 /// What a button does.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, PartialEq)]
 pub(crate) enum Action {
     Go(Screen),
     Page(usize),
@@ -144,7 +146,7 @@ pub fn main() {
         }))
         .insert_resource(ClearColor(Color::srgb(0.09, 0.09, 0.11)))
         .insert_resource(Session {
-            profile, screen: Screen::Title, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, stats: false, from_title: false, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
+            profile, screen: Screen::Title, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message, dirty: true, stats: false, confirm: None, from_title: false, pending: 0., sounds: Vec::new(), banner: None, countdown: AUTO_DELAY,
         })
         .init_resource::<view::Fx>()
         .add_observer(activate)
@@ -248,9 +250,24 @@ fn autosave(s: &mut Session) {
     }
 }
 
+/// What a single stray tap must not be able to do.
+fn irreversible(p: &Profile, action: Action) -> bool {
+    match action {
+        // "Continue" on a finished map is also LeaveMap, and loses nothing.
+        Action::LeaveMap => p.run.as_ref().is_some_and(|g| matches!(g.phase, Phase::Build | Phase::Wave)),
+        Action::Dismiss(_) | Action::SalvageBelow(_) | Action::Respec => true,
+        _ => false,
+    }
+}
+
 fn act(s: &mut Session, action: Action) {
     s.message.clear();
     s.dirty = true;
+    if s.confirm.take() != Some(action) && irreversible(&s.profile, action) {
+        s.confirm = Some(action);
+        s.message = "This can't be undone. Press the button again to confirm.".into();
+        return;
+    }
     let merc = s.merc;
     let p = &mut s.profile;
     let in_wave = p.run.as_ref().is_some_and(|g| g.phase == Phase::Wave);
@@ -650,5 +667,19 @@ fn draw_tree(s: Res<Session>, mut gizmos: Gizmos) {
         if s.node == Some(node) {
             gizmos.circle_2d(at, 0.24 * M, Color::srgb(1., 0.8, 0.2));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_leaving_a_live_map_needs_a_second_press() {
+        let mut p = Profile::new(7);
+        p.start_map(None);
+        assert!(irreversible(&p, Action::LeaveMap));
+        p.run.as_mut().unwrap().phase = Phase::Lost;
+        assert!(!irreversible(&p, Action::LeaveMap));
     }
 }

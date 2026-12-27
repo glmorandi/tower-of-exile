@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn steps_follow_what_the_player_does() {
-        let mut s = Session { profile: Profile::new(7), screen: Screen::Maps, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message: String::new(), dirty: false, stats: false, from_title: false, pending: 0., sounds: Vec::new(), banner: None, countdown: 0. };
+        let mut s = Session { profile: Profile::new(7), screen: Screen::Maps, merc: 0, page: 0, slot: None, node: None, item: 0, zoom: 1, speed: 1, message: String::new(), dirty: false, stats: false, confirm: None, from_title: false, pending: 0., sounds: Vec::new(), banner: None, countdown: 0. };
         s.profile.tutorial = Some(1);
         advance(&mut s);
         assert_eq!(s.profile.tutorial, Some(1));
