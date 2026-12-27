@@ -91,6 +91,8 @@ pub(crate) enum Action {
     SalvageGem(usize),
     Socket(usize),
     Unsocket(usize, Option<usize>),
+    /// Put a bag gem where a support already is: gem, skill slot, socket.
+    Swap(usize, usize, usize),
     TakeNode,
     Respec,
     Zoom,
@@ -357,6 +359,11 @@ fn act(s: &mut Session, action: Action) {
             }
         }
         Action::Unsocket(slot, support) => p.unsocket(merc, slot, support),
+        Action::Swap(gem, slot, support) => {
+            if !p.socket(merc, slot, Some(support), gem) {
+                s.message = "That gem belongs to another Warden.".into();
+            }
+        }
         Action::TakeNode => {
             if let Some(node) = s.node {
                 p.take_passive(merc, node);
