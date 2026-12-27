@@ -1,0 +1,10 @@
+/target
+/web/dist
+/.game-loop
+/.claude
+.DS_Store
+# protótipo antigo em JavaScript, substituído pela versão em Bevy
+/index.html
+/package.json
+/src/*.js
+/test

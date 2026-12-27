@@ -1,0 +1,38 @@
+[package]
+name = "tower_of_exile"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+# cdylib is what Android loads.
+crate-type = ["lib", "cdylib"]
+
+# A distinct name keeps the binary from colliding with the library in wasm builds.
+[[bin]]
+name = "tower-of-exile"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["2d", "ui", "bevy_audio", "wav"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Storage"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
