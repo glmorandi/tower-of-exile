@@ -260,7 +260,12 @@ fn recruits(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     let p = &s.profile;
     text(ui, "Mercenaries for hire. The list changes after each map.");
     paged(ui, s.page, p.recruits.len(), PAGE, |r, i| {
-        button(r, format!("Hire ({})", p.recruits[i].price()), Action::Hire(i), false);
+        let price = p.recruits[i].price();
+        // Still pressable when unaffordable, so the press can say why.
+        let short = p.coin < price;
+        tile(r, Action::Hire(i), if short { PANEL } else { IDLE }, EDGE, |b| {
+            label(b, if short { format!("Hire ({price}): not enough coin") } else { format!("Hire ({price})") }, 15., if short { DIM } else { Color::WHITE });
+        });
         icon(r, art.warden(p.recruits[i].class), 44.);
         describe(r, &p.recruits[i]);
     });
