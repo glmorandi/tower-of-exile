@@ -185,6 +185,15 @@ impl Gem {
     pub fn new(kind: GemKind) -> Gem {
         Gem { kind, level: 1, xp: 0, owner: None }
     }
+    /// What a support gem adds to the skill it is linked to, level bonus included.
+    pub fn support_mods(&self) -> Vec<Mod> {
+        let GemKind::Support(i) = self.kind else { return Vec::new() };
+        let mut mods = SUPPORTS[i].mods.to_vec();
+        if self.level > 1 {
+            mods.push(Mod::Damage(0.02 * (self.level - 1) as f32));
+        }
+        mods
+    }
     pub fn name(&self) -> String {
         match self.kind {
             GemKind::Skill(i) => format!("{} {}", SKILLS[i].name, self.level),
@@ -287,8 +296,7 @@ impl Merc {
             for support in slot.supports.iter().take(self.open_supports(n)).flatten() {
                 let GemKind::Support(s) = support.kind else { continue };
                 if self.fits(s, index) {
-                    mods.extend_from_slice(SUPPORTS[s].mods);
-                    mods.push(Mod::Damage(0.02 * (support.level - 1) as f32));
+                    mods.extend(support.support_mods());
                 }
             }
             attacks.push(build(index, &mods, gem.level, self.growth * (self.level - 1) as f32));
@@ -388,6 +396,71 @@ impl Map {
     }
 }
 
+/// What swapping the `old` bonuses for the `new` ones gains and loses, net per kind.
+pub fn difference(old: &[Mod], new: &[Mod]) -> (Vec<Mod>, Vec<Mod>) {
+    let mut net: Vec<(Mod, f32)> = Vec::new();
+    for (mods, sign) in [(new, 1.), (old, -1.)] {
+        for &m in mods {
+            let (kind, amount) = split(m);
+            match net.iter_mut().find(|(k, _)| *k == kind) {
+                Some(entry) => entry.1 += sign * amount,
+                None => net.push((kind, sign * amount)),
+            }
+        }
+    }
+    let side = |sign: f32| net.iter().filter(|(_, v)| v * sign > 0.001).map(|&(k, v)| join(k, v * sign)).collect();
+    (side(1.), side(-1.))
+}
+
+/// A bonus as its kind and size; the ones that are only on or off count as 1.
+fn split(m: Mod) -> (Mod, f32) {
+    use Mod::*;
+    match m {
+        Damage(v) => (Damage(0.), v),
+        Speed(v) => (Speed(0.), v),
+        Range(v) => (Range(0.), v),
+        Area(v) => (Area(0.), v),
+        Pierce(n) => (Pierce(0), n as f32),
+        Projectiles(n) => (Projectiles(0), n as f32),
+        Crit(v) => (Crit(0.), v),
+        CritDamage(v) => (CritDamage(0.), v),
+        Penetration(v) => (Penetration(0.), v),
+        Slow(v) => (Slow(0.), v),
+        Flat(v) => (Flat(0.), v),
+        AuraEffect(v) => (AuraEffect(0.), v),
+        Explode(v) => (Explode(0.), v),
+        Ailment(v) => (Ailment(0.), v),
+        Cull(v) => (Cull(0.), v),
+        Knockback(v) => (Knockback(0.), v),
+        Duration(v) => (Duration(0.), v),
+        flag @ (Proliferate | Shatter | ShockJump | BleedSplash | PoisonSpread | Convert(_)) => (flag, 1.),
+    }
+}
+
+fn join(kind: Mod, v: f32) -> Mod {
+    use Mod::*;
+    match kind {
+        Damage(_) => Damage(v),
+        Speed(_) => Speed(v),
+        Range(_) => Range(v),
+        Area(_) => Area(v),
+        Pierce(_) => Pierce(v.round() as usize),
+        Projectiles(_) => Projectiles(v.round() as usize),
+        Crit(_) => Crit(v),
+        CritDamage(_) => CritDamage(v),
+        Penetration(_) => Penetration(v),
+        Slow(_) => Slow(v),
+        Flat(_) => Flat(v),
+        AuraEffect(_) => AuraEffect(v),
+        Explode(_) => Explode(v),
+        Ailment(_) => Ailment(v),
+        Cull(_) => Cull(v),
+        Knockback(_) => Knockback(v),
+        Duration(_) => Duration(v),
+        flag => flag,
+    }
+}
+
 /// Tier 1 gear fits a new hire; after that three levels per tier.
 pub fn required_level(tier: u32) -> u32 {
     ((tier - 1) * 3).max(1)
@@ -477,6 +550,9 @@ pub struct Profile {
     /// Start the next wave by itself.
     #[serde(default)]
     pub auto: bool,
+    /// Step of the tutorial being shown. Absent in older saves, so veterans aren't interrupted.
+    #[serde(default)]
+    pub tutorial: Option<u8>,
     /// Loot on the ground, granted when the wave ends.
     #[serde(skip)]
     pub pending: Vec<Loot>,
@@ -495,7 +571,7 @@ impl Profile {
         let mut p = Profile {
             seed: seed | 1, next_id: 0, coin: 200, shards: 0, roster: Vec::new(), recruits: Vec::new(),
             stash: Vec::new(), gems: Vec::new(), maps: Vec::new(), filter: Rarity::Normal, best_tier: 0, run: None, version: VERSION, components: [0; 5], orbs: [0; 3],
-            recipes: crate::craft::starting_recipes(), keys: 0, commander: [0; 9], best_wave: 0, pinnacle_wins: 0, tally: Tally::default(), muted: false, auto: false, pending: Vec::new(), drops: Vec::new(),
+            recipes: crate::craft::starting_recipes(), keys: 0, commander: [0; 9], best_wave: 0, pinnacle_wins: 0, tally: Tally::default(), muted: false, auto: false, tutorial: Some(0), pending: Vec::new(), drops: Vec::new(),
         };
         for class in Class::ALL {
             let mut m = p.merc(class, Rarity::Normal, 1);

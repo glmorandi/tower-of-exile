@@ -9,6 +9,7 @@ mod screens;
 mod sfx;
 pub mod sim;
 mod stats_ui;
+mod tutorial;
 mod ui;
 mod view;
 
@@ -90,6 +91,8 @@ pub(crate) enum Action {
     SalvageGem(usize),
     Socket(usize),
     Unsocket(usize, Option<usize>),
+    /// Put a bag gem where a support already is: gem, skill slot, socket.
+    Swap(usize, usize, usize),
     TakeNode,
     Respec,
     Zoom,
@@ -109,6 +112,8 @@ pub(crate) enum Action {
     Play,
     Slot(Option<meta::Slot>),
     Stats,
+    /// Move the tutorial to a step, or close it.
+    Tutorial(Option<u8>),
 }
 
 #[bevy_main]
@@ -268,6 +273,14 @@ fn act(s: &mut Session, action: Action) {
             s.page = 0;
         }
         Action::Stats => s.stats = !s.stats,
+        Action::Tutorial(step) => {
+            p.tutorial = step;
+            // Replaying starts from the title, which has no tutorial card.
+            if s.screen == Screen::Title {
+                s.screen = if p.run.is_some() { Screen::Battle } else { Screen::Maps };
+                s.page = 0;
+            }
+        }
         Action::Slot(slot) => (s.slot, s.page) = (slot, 0),
         Action::Open(i) => {
             s.merc = i;
@@ -346,6 +359,11 @@ fn act(s: &mut Session, action: Action) {
             }
         }
         Action::Unsocket(slot, support) => p.unsocket(merc, slot, support),
+        Action::Swap(gem, slot, support) => {
+            if !p.socket(merc, slot, Some(support), gem) {
+                s.message = "That gem belongs to another Warden.".into();
+            }
+        }
         Action::TakeNode => {
             if let Some(node) = s.node {
                 p.take_passive(merc, node);

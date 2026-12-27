@@ -435,14 +435,17 @@ fn crafting_spends_materials_and_replaces_the_earlier_bonus() {
 #[test]
 fn commander_points_buy_a_sixth_post_and_more_lives() {
     let mut p = Profile::new(3);
+    assert!(!p.buy_commander(1));
+    p.best_tier = 7;
+    // The extra post is at the end of its branch.
     assert!(!p.buy_commander(0));
-    p.best_tier = 6;
-    assert!(p.buy_commander(0));
+    assert!(p.buy_commander(1));
     assert!(p.buy_commander(2));
+    assert!(p.buy_commander(0));
     assert_eq!(p.commander_points(), 0);
     p.start_map(None);
     let g = p.run.unwrap();
-    assert_eq!((g.cap, g.lives), (6, 120));
+    assert_eq!((g.cap, g.lives, g.gold), (6, 120, 250));
 }
 
 #[test]
@@ -756,4 +759,15 @@ fn every_kill_and_the_damage_behind_it_is_credited_to_a_warden_skill() {
     // No more than the life that was actually there.
     assert!(damage > 0. && damage <= 60. * wave_hp(1, 1) * 1.01, "{damage}");
     assert!(g.time > 0.);
+}
+
+#[test]
+fn comparing_bonuses_nets_each_kind() {
+    let old = [Mod::Damage(0.1), Mod::Damage(0.1), Mod::Range(0.5), Mod::Proliferate];
+    let new = [Mod::Damage(0.5), Mod::Projectiles(1), Mod::Proliferate];
+    let (gains, losses) = difference(&old, &new);
+    assert_eq!(losses, vec![Mod::Range(0.5)]);
+    assert_eq!(gains.len(), 2);
+    assert!(gains.iter().any(|m| matches!(m, Mod::Damage(v) if (v - 0.3).abs() < 1e-5)));
+    assert!(gains.contains(&Mod::Projectiles(1)));
 }

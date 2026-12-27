@@ -1,7 +1,7 @@
 //! The build editor: gear, gems, passives and path of one Warden.
 use crate::art::Art;
 use crate::data::*;
-use crate::meta::{GemKind, Item, Merc, SUPPORT_LEVELS, Slot};
+use crate::meta::{Gem, GemKind, Item, Merc, SUPPORT_LEVELS, Slot, difference};
 use crate::ui::*;
 use crate::{Action, Screen, Session, color, rarity_color};
 use bevy::prelude::*;
@@ -19,6 +19,89 @@ fn change(parent: &mut ChildSpawnerCommands, before: &Merc, after: &Merc) {
             label(c, format!("{range:+.1} m range"), 13., if range > 0. { GOOD } else { BAD });
         }
     });
+}
+
+/// The bonuses that change hands, so a swap can be judged beyond its DPS.
+fn compare(parent: &mut ChildSpawnerCommands, old: &[Mod], new: &[Mod]) {
+    let (gains, losses) = difference(old, new);
+    if gains.is_empty() && losses.is_empty() {
+        label(parent, "Same bonuses", 13., DIM);
+    }
+    if !gains.is_empty() {
+        label(parent, format!("Gains: {}", mod_text(&gains)), 13., GOOD);
+    }
+    if !losses.is_empty() {
+        label(parent, format!("Loses: {}", mod_text(&losses)), 13., BAD);
+    }
+}
+
+/// An item's picture in words, with what it would change against the one worn.
+fn candidate(ui: &mut ChildSpawnerCommands, item: &Item, worn: Option<&Item>) {
+    let mods = |i: &Item| i.modifiers().collect::<Vec<_>>();
+    ui.spawn(Node { flex_direction: FlexDirection::Column, flex_shrink: 1., max_width: px(360), ..default() }).with_children(|c| {
+        label(c, item.name(), 15., rarity_color(item.rarity));
+        label(c, item.details(), 13., DIM);
+        match worn {
+            Some(worn) => {
+                label(c, format!("Instead of {}", worn.name()), 13., rarity_color(worn.rarity));
+                compare(c, &mods(worn), &mods(item));
+            }
+            None => compare(c, &[], &mods(item)),
+        }
+    });
+}
+
+/// How a bag gem would sit in the build: the free socket it takes, or each support it could replace.
+fn gem_choices(ui: &mut ChildSpawnerCommands, m: &Merc, index: usize, gem: Gem) {
+    let after = |slot: usize, support: Option<usize>| {
+        let mut after = m.clone();
+        match support {
+            Some(i) => after.slots[slot].supports[i] = Some(gem),
+            None => after.slots[slot].skill = Some(gem),
+        }
+        after
+    };
+    let free = m.free_socket(gem.kind);
+    let GemKind::Support(k) = gem.kind else {
+        match free {
+            Some((slot, support)) => row(ui, |r| {
+                button(r, "Socket", Action::Socket(index), false);
+                change(r, m, &after(slot, support));
+            }),
+            None => label(ui, "no free skill socket", 14., DIM),
+        }
+        return;
+    };
+    let skill = |n: usize| match m.slots[n].skill.map(|g| g.kind) {
+        Some(GemKind::Skill(x)) if m.fits(k, x) => Some(SKILLS[x].name),
+        _ => None,
+    };
+    if let Some((slot, Some(i))) = free
+        && let Some(name) = skill(slot)
+    {
+        row(ui, |r| {
+            button(r, format!("Add to {name}"), Action::Socket(index), false);
+            change(r, m, &after(slot, Some(i)));
+        });
+        compare(ui, &[], &gem.support_mods());
+        return;
+    }
+    let mut replaced = false;
+    for n in 0..m.slots.len() {
+        let Some(name) = skill(n) else { continue };
+        for i in 0..m.open_supports(n) {
+            let Some(worn) = m.slots[n].supports[i] else { continue };
+            replaced = true;
+            row(ui, |r| {
+                button(r, format!("Replace {} on {name}", worn.name().trim_end_matches(" (support)")), Action::Swap(index, n, i), false);
+                change(r, m, &after(n, Some(i)));
+            });
+            compare(ui, &worn.support_mods(), &gem.support_mods());
+        }
+    }
+    if !replaced {
+        label(ui, "fits no open skill", 14., BAD);
+    }
 }
 
 /// Who is being edited, with the rest of the roster one tap away.
@@ -129,7 +212,8 @@ pub(crate) fn gear(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
             paged(c, s.page, usable.len(), 4, |r, n| {
                 let (i, after, _) = &usable[n];
                 button(r, "Equip", Action::Equip(*i), false);
-                item_lines(r, &p.stash[*i]);
+                let item = &p.stash[*i];
+                candidate(r, item, m.items[item.slot as usize].as_ref());
                 change(r, m, after);
             });
         });
@@ -169,35 +253,22 @@ pub(crate) fn gems(ui: &mut ChildSpawnerCommands, s: &Session) {
             if p.gems.is_empty() {
                 text(c, "No spare gems. Maps drop them.");
             }
-            paged(c, s.page, p.gems.len(), 5, |r, i| {
+            paged(c, s.page, p.gems.len(), 3, |r, i| {
                 let gem = p.gems[i];
                 let owner = gem.owner.filter(|&o| o != m.id).map(|o| p.roster.iter().find(|x| x.id == o).map_or("another Warden", |x| x.name.as_str()));
-                button(r, "Socket", Action::Socket(i), false);
                 button(r, "Salvage", Action::SalvageGem(i), false);
-                r.spawn(Node { flex_direction: FlexDirection::Column, max_width: px(300), ..default() }).with_children(|d| {
+                r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2), max_width: px(360), ..default() }).with_children(|d| {
                     label(d, gem.name(), 15., Color::WHITE);
                     let what = match gem.kind {
                         GemKind::Skill(k) => SKILLS[k].blurb(),
                         GemKind::Support(k) => mod_text(SUPPORTS[k].mods),
                     };
                     label(d, what, 13., DIM);
-                });
-                let free = m.free_socket(gem.kind);
-                match (owner, free) {
-                    (Some(name), _) => label(r, format!("bound to {name}"), 14., BAD),
-                    (None, None) => label(r, "no free socket", 14., DIM),
-                    (None, Some((slot, support))) => {
-                        let mut after = m.clone();
-                        match support {
-                            Some(i) => after.slots[slot].supports[i] = Some(gem),
-                            None => after.slots[slot].skill = Some(gem),
-                        }
-                        match gem.kind {
-                            GemKind::Support(k) if !m.slots[slot].skill.is_some_and(|g| matches!(g.kind, GemKind::Skill(x) if m.fits(k, x))) => label(r, "fits no open skill", 14., BAD),
-                            _ => change(r, m, &after),
-                        }
+                    match owner {
+                        Some(name) => label(d, format!("bound to {name}"), 14., BAD),
+                        None => gem_choices(d, m, i, gem),
                     }
-                }
+                });
             });
         });
     });

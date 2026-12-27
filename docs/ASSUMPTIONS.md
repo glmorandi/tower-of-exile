@@ -60,7 +60,7 @@ Choices made while implementing the design on 2026-12-27 without asking. Change 
 37. Three orbs, 0.05% per kill: Reforge (reroll affixes), Augment (add one, up to 5), Ascend (normal → magic → rare). Reforge and Augment also work on ordinary maps.
 
 ## Commander tree
-38. A list of nine upgrades, not a graph. Points: 1 per best tier and 3 per pinnacle win.
+38. Nine skills in three branches of three; a skill opens once the one above it has a rank. Skills bought before the tree are kept. Points: 1 per best tier and 3 per pinnacle win.
 
 ## Other changes
 39. Failing or leaving a map also costs 10% of coin. Leaving before the first wave is free.
