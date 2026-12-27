@@ -402,6 +402,10 @@ fn battle(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
             if game.phase == Phase::Build {
                 colored(r, "Start wave (Space)", Action::StartWave, GO);
                 button(r, "Edit build", Action::Open(s.merc), false);
+                if let Some(m) = s.profile.roster.get(s.merc) {
+                    let order = if m.elite_first { "Target: elite/boss" } else { "Target: front" };
+                    button(r, order, Action::TargetOrder, m.elite_first);
+                }
             }
             button(r, "Slower", Action::Speed(-1), false);
             button(r, "Faster", Action::Speed(1), false);

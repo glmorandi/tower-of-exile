@@ -87,6 +87,8 @@ pub(crate) enum Action {
     StartMap(Option<usize>),
     LeaveMap,
     StartWave,
+    /// Switch the selected Warden between shooting the leader and elites first.
+    TargetOrder,
     Speed(i32),
     Hire(usize),
     Dismiss(usize),
@@ -427,6 +429,8 @@ fn act(s: &mut Session, action: Action) {
                 s.message = "That orb can't be used on this map.".into();
             }
         }
+        Action::TargetOrder if !in_wave => p.roster[merc].elite_first ^= true,
+        Action::TargetOrder => {}
         Action::StartEndless => {
             if p.start_endless() {
                 s.screen = Screen::Battle;
