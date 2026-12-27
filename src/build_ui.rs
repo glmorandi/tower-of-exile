@@ -12,9 +12,18 @@ fn change(parent: &mut ChildSpawnerCommands, before: &Merc, after: &Merc) {
     let percent = if a > 0. { (b / a - 1.) * 100. } else { 0. };
     let reach = |m: &Merc| m.fighter().attacks.iter().map(|x| x.range).fold(0., f32::max);
     let range = reach(after) - reach(before);
+    let triggered = |m: &Merc| m.fighter().attacks.iter().filter(|a| a.trigger.is_some()).count();
+    let left_out = triggered(after) != triggered(before);
+    let idle = after.idle_trigger().is_some() && before.idle_trigger().is_none();
     let (value, tint) = if percent.abs() < 0.5 { ("same DPS".to_string(), DIM) } else { (format!("{percent:+.0}% DPS"), if percent > 0. { GOOD } else { BAD }) };
     parent.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|c| {
         label(c, value, 15., tint);
+        if left_out {
+            label(c, "triggered skills are not in the estimate", 13., DIM);
+        }
+        if idle {
+            label(c, "trigger would do nothing: no other attack on cooldown", 13., BAD);
+        }
         if range.abs() >= 0.05 {
             label(c, format!("{range:+.1} m range"), 13., if range > 0. { GOOD } else { BAD });
         }
@@ -139,6 +148,9 @@ pub(crate) fn header(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
 }
 
 fn stats(ui: &mut ChildSpawnerCommands, m: &Merc) {
+    if m.idle_trigger().is_some() {
+        label(ui, "A trigger support is doing nothing: one attack skill has to stay on cooldown.", 13., BAD);
+    }
     for a in &m.fighter().attacks {
         let skill = &SKILLS[a.skill];
         label(ui, skill.name, 15., GOLD);
@@ -148,6 +160,9 @@ fn stats(ui: &mut ChildSpawnerCommands, m: &Merc) {
             format!("x{:.2} effect | {:.1} m", a.damage, a.range)
         };
         label(ui, line, 13., DIM);
+        if let Some(t) = a.trigger {
+            label(ui, format!("Triggered: {}, at most {:.2}/s. Not in the DPS estimate.", trigger_text(t).trim_start_matches("casts only "), a.rate), 13., GOLD);
+        }
     }
 }
 

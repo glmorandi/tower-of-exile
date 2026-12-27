@@ -82,6 +82,7 @@ fn skills(ui: &mut ChildSpawnerCommands, page: usize) {
 
 fn supports(ui: &mut ChildSpawnerCommands, page: usize) {
     label(ui, "Support gems go in the sockets under a skill and change only that skill.", 14., DIM);
+    label(ui, "Triggers: the skill is cast where the event happens, never faster than its normal rate. A Warden needs another attack skill on cooldown.", 14., DIM);
     grid(ui, page, SUPPORTS.len(), SUPPORTS_PER_PAGE, 290., |c, i| {
         let s = &SUPPORTS[i];
         label(c, s.name, 17., GOLD);
