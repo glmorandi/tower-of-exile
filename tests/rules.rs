@@ -131,7 +131,7 @@ fn equipping_respects_class_and_level() {
 #[test]
 fn a_map_is_consumed_and_abandoning_costs_a_tenth_of_level_progress() {
     let mut p = Profile::new(3);
-    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal }];
+    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal, family: None }];
     assert!(p.start_map(Some(0)));
     assert!(p.maps.is_empty());
     p.place(0, 4);
@@ -168,7 +168,7 @@ fn a_new_player_can_win_the_free_map() {
 #[test]
 fn a_new_warband_cannot_skip_to_tier_8() {
     let mut p = Profile::new(1);
-    p.maps = vec![Map { tier: 8, mods: vec![], kind: MapKind::Normal }];
+    p.maps = vec![Map { tier: 8, mods: vec![], kind: MapKind::Normal, family: None }];
     p.start_map(Some(0));
     assert_eq!(play(&mut p), Phase::Lost);
 }
@@ -380,7 +380,7 @@ fn the_endless_map_costs_a_key_and_no_experience() {
 #[test]
 fn winning_a_pinnacle_map_gives_its_own_unique() {
     let mut p = Profile::new(3);
-    p.maps = vec![Map { tier: 30, mods: vec![], kind: MapKind::Pinnacle(1) }];
+    p.maps = vec![Map { tier: 30, mods: vec![], kind: MapKind::Pinnacle(1), family: None }];
     p.start_map(Some(0));
     let g = p.run.as_mut().unwrap();
     // One absurdly strong Warden stands in for a finished build.
@@ -798,4 +798,574 @@ fn a_commander_rank_bought_before_the_tree_stays_open() {
     p.commander[2] = 1;
     assert!(p.buy_commander(2));
     assert!(!p.buy_commander(4), "an unbought node still needs the one above");
+}
+
+#[test]
+fn each_map_marks_two_different_spots_with_different_terrain() {
+    let mut seen = Vec::new();
+    for seed in 1..60 {
+        let mut p = Profile::new(seed);
+        p.start_map(None);
+        let t = p.run.unwrap().terrains;
+        assert_eq!(t.len(), 2);
+        assert!(t[0].0 != t[1].0 && t[0].1 != t[1].1 && t.iter().all(|&(s, _)| s < 10), "{t:?}");
+        seen.extend(t.iter().map(|&(_, kind)| kind));
+    }
+    assert!(Terrain::ALL.iter().all(|k| seen.contains(k)));
+}
+
+/// What the first Warden attacks with on spot 4 (marked `terrain`) and after moving to plain spot 5.
+fn on_and_off(terrain: Terrain, skill: usize) -> (Attack, Attack) {
+    let mut p = Profile::new(3);
+    p.roster[0].slots[0].skill = Some(Gem::new(GemKind::Skill(skill)));
+    p.roster[0].slots[0].supports.fill(None);
+    p.start_map(None);
+    p.run.as_mut().unwrap().terrains = vec![(4, terrain)];
+    let held = |p: &Profile| p.run.as_ref().unwrap().wardens[0].fighter.attacks[0].clone();
+    assert!(p.place(0, 4));
+    let on = held(&p);
+    assert!(p.place(0, 5));
+    let off = held(&p);
+    assert!(p.place(0, 4));
+    p.start_wave();
+    assert_eq!(held(&p).range, on.range, "kept when the wave rebuilds the Warden");
+    (on, off)
+}
+
+#[test]
+fn terrain_gives_and_takes_only_while_the_warden_stands_on_it() {
+    let (on, off) = on_and_off(Terrain::Watchtower, 0);
+    assert!(on.range > off.range && on.rate < off.rate);
+    let (on, off) = on_and_off(Terrain::Crypt, 0);
+    assert!(on.chains.explode > off.chains.explode && on.range < off.range);
+    let (on, off) = on_and_off(Terrain::Shrine, 0);
+    assert!(on.damage < off.damage);
+    let (on, off) = on_and_off(Terrain::Shrine, 11); // War Banner
+    assert!(on.damage > off.damage, "the aura grows");
+}
+
+#[test]
+fn terrain_survives_a_reload_and_older_saves_have_none() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    let marked = p.run.as_ref().unwrap().terrains.clone();
+    assert_eq!(Profile::load(&p.save()).unwrap().run.unwrap().terrains, marked);
+    let mut save: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
+    save["run"].as_object_mut().unwrap().remove("terrains");
+    assert!(Profile::load(&save.to_string()).unwrap().run.unwrap().terrains.is_empty());
+}
+
+/// A tier 1 wave of one family, with nobody to stop it.
+fn family_wave(family: Family) -> Game {
+    let mut g = Game::new(1, vec![], 1);
+    g.family = Some(family);
+    g.start_wave();
+    for _ in 0..60 * 5 {
+        g.step(DT);
+    }
+    g
+}
+
+#[test]
+fn three_in_ten_of_a_wave_belong_to_the_maps_family_and_the_preview_says_so() {
+    let mut g = Game::new(1, vec![], 1);
+    g.family = Some(Family::Splitters);
+    assert_eq!(g.next_wave(), "60 monsters (18 splitters)");
+    let g = family_wave(Family::Splitters);
+    assert_eq!(g.enemies.len(), 60);
+    assert_eq!(g.enemies.iter().filter(|e| e.family == Some(Family::Splitters)).count(), 18);
+}
+
+#[test]
+fn runners_are_faster_and_frailer_than_the_rest_of_the_wave() {
+    let g = family_wave(Family::Runners);
+    let (runner, other) = (&g.enemies[7], &g.enemies[6]);
+    assert_eq!((runner.family, other.family), (Some(Family::Runners), None));
+    assert!(runner.max_hp < other.max_hp);
+    // Spawned a moment later, yet already ahead.
+    assert!(runner.distance > other.distance);
+}
+
+#[test]
+fn a_splitter_leaves_two_halves_that_each_cost_a_life_and_give_nothing() {
+    let mut g = Game::new(1, vec![], 1);
+    g.place(fighter(10), 0);
+    g.start_wave();
+    let (x, _) = g.spot(0);
+    g.step(DT);
+    g.enemies.clear();
+    let parent = g.spawn(x, 100., false);
+    (parent.hp, parent.family) = (0.1, Some(Family::Splitters));
+    let (gold, kills) = (g.gold, g.kills);
+    g.step(DT);
+    let halves: Vec<_> = g.enemies.iter().filter(|e| e.child).collect();
+    assert_eq!(halves.len(), 2);
+    assert!(halves.iter().all(|e| e.max_hp < 100. && e.family.is_none()));
+    assert_eq!((g.gold, g.kills), (gold + 1, kills + 1), "only the parent pays");
+
+    g.wardens.clear();
+    for e in g.enemies.iter_mut().filter(|e| e.child) {
+        e.distance = path_length(0) - 0.001;
+    }
+    let lives = g.lives;
+    g.step(DT);
+    assert_eq!(g.lives, lives - 2);
+}
+
+#[test]
+fn killing_the_halves_pays_nothing_and_they_do_not_split_again() {
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(10);
+    (f.attacks[0].damage, f.attacks[0].rate, f.attacks[0].range) = (1000., 30., 100.);
+    g.place(f, 0);
+    g.start_wave();
+    let (x, _) = g.spot(0);
+    g.step(DT);
+    g.enemies.clear();
+    g.spawn(x, 100., false).family = Some(Family::Splitters);
+    let (gold, kills) = (g.gold, g.kills);
+    let mut halves = 0;
+    for _ in 0..60 {
+        g.step(DT);
+        halves += g.effects.iter().filter(|e| matches!(e, Effect::Death { child: true, .. })).count();
+    }
+    assert_eq!(halves, 2, "both die, and leave no quarters");
+    assert!(!g.enemies.iter().any(|e| e.child));
+    // The wave is still arriving, so compare gold with kills instead of counting them.
+    assert_eq!(g.gold - gold, g.kills - kills);
+}
+
+#[test]
+fn only_maps_you_find_can_have_a_family() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    assert_eq!(p.run.as_ref().unwrap().family, None, "the free map");
+    p.leave_map();
+    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal, family: Some(Family::Runners) }];
+    p.start_map(Some(0));
+    assert_eq!(Profile::load(&p.save()).unwrap().run.unwrap().family, Some(Family::Runners));
+}
+
+#[test]
+fn a_save_from_before_families_still_loads() {
+    let mut p = Profile::new(3);
+    p.maps = vec![Map { tier: 2, mods: vec![], kind: MapKind::Normal, family: None }];
+    p.start_map(None);
+    let old = p.save().replace(",\"family\":null", "");
+    assert!(!old.contains("family"));
+    let loaded = Profile::load(&old).expect("old save");
+    assert_eq!((loaded.maps[0].family, loaded.run.unwrap().family), (None, None));
+}
+
+/// Which of a leading monster and an elite behind it lose life to one single-target shot.
+fn hit_by_first_shot(elite_first: bool, elite: bool) -> (bool, bool) {
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(0);
+    f.attacks[0].shape = Shape::Projectile(0);
+    f.attacks[0].projectiles = 1;
+    f.elite_first = elite_first;
+    g.place(f, 0);
+    g.start_wave();
+    let (x, _) = g.spot(0);
+    g.spawn(x, 1e6, elite);
+    g.spawn(x + 0.5, 1e6, false);
+    g.step(DT);
+    let hurt = |distance: f32| g.enemies.iter().any(|e| (e.distance - distance).abs() < 0.3 && e.hp < e.max_hp);
+    (hurt(x + 0.5), hurt(x))
+}
+
+#[test]
+fn a_warden_set_to_elites_shoots_past_the_leader() {
+    assert_eq!(hit_by_first_shot(false, true), (true, false), "front is the default");
+    assert_eq!(hit_by_first_shot(true, true), (false, true));
+    assert_eq!(hit_by_first_shot(true, false), (true, false), "no elite in range: the leader");
+}
+
+#[test]
+fn the_target_order_reaches_the_field_and_survives_a_save() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    p.roster[0].elite_first = true;
+    p.start_wave();
+    assert!(p.run.as_ref().unwrap().wardens[0].fighter.elite_first, "changed after placing");
+    let loaded = Profile::load(&p.save()).unwrap();
+    assert!(loaded.roster[0].elite_first && loaded.run.unwrap().wardens[0].fighter.elite_first);
+}
+
+#[test]
+fn a_save_from_before_target_orders_still_loads() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    let old = p.save().replace("\"elite_first\":false,", "").replace(",\"elite_first\":false", "");
+    assert!(!old.contains("elite_first"));
+    let loaded = Profile::load(&old).expect("old save");
+    assert!(!loaded.roster[0].elite_first);
+}
+
+/// A Warden with an idle cooldown attack and a Fireball waiting for `trigger`; `x` is under its spot.
+fn triggered(trigger: Trigger) -> (Game, f32) {
+    let mut g = Game::new(1, vec![], 1);
+    let mut f = fighter(10);
+    f.attacks[0].range = 0.1;
+    let mut fireball = fighter(5).attacks[0].clone();
+    fireball.trigger = Some(trigger);
+    f.attacks.push(fireball);
+    g.place(f, 0);
+    g.start_wave();
+    let x = g.spot(0).0;
+    (g, x)
+}
+
+fn fire_casts(g: &Game) -> usize {
+    g.effects.iter().filter(|e| matches!(e, Effect::Shot { kind: Damage::Fire, .. })).count()
+}
+
+/// Something that dies of its bleeding on the next step.
+fn doomed(g: &mut Game, along: f32) {
+    let e = g.spawn(along, 100., false);
+    (e.hp, e.bleed) = (0.1, (1000., 1.));
+}
+
+fn hurt(g: &Game, max_hp: f32) -> bool {
+    g.enemies.iter().any(|e| e.max_hp == max_hp && e.hp < max_hp)
+}
+
+#[test]
+fn a_frozen_kill_casts_the_skill_where_it_happened() {
+    let after = |frozen: f32| {
+        let (mut g, x) = triggered(Trigger::FrozenKill);
+        g.wardens[0].fighter.attacks[0].range = 1.5; // Cleave does the killing
+        g.wardens[0].fighter.attacks[1].range = 2.6;
+        let victim = g.spawn(x, 100., false);
+        (victim.hp, victim.frozen) = (0.1, frozen);
+        g.spawn(x + 2.5, 1000., false); // in reach of the kill, not of the Warden
+        g.step(DT);
+        hurt(&g, 1000.)
+    };
+    assert!(after(1.));
+    assert!(!after(0.), "an ordinary kill is not an event");
+}
+
+#[test]
+fn a_triggered_skill_waits_for_enough_deaths_in_reach() {
+    let casts = |deaths: usize, at: f32| {
+        let (mut g, x) = triggered(Trigger::Kills(3));
+        g.spawn(x, 1e6, false);
+        for _ in 0..deaths {
+            doomed(&mut g, x + at);
+        }
+        let mut casts = 0;
+        for _ in 0..30 {
+            g.step(DT);
+            casts += fire_casts(&g);
+        }
+        casts
+    };
+    assert_eq!(casts(2, 0.), 0);
+    assert_eq!(casts(3, 0.), 1);
+    assert_eq!(casts(3, 8.), 0, "too far to count");
+}
+
+#[test]
+fn passing_three_quarters_of_the_path_draws_the_skill_from_any_distance() {
+    let (mut g, _) = triggered(Trigger::Breach(0.75));
+    let line = path_length(0) * 0.75;
+    g.spawn(line - 1., 1000., false);
+    g.step(DT);
+    assert!(!hurt(&g, 1000.), "not there yet");
+    g.spawn(line - 0.001, 2000., false);
+    g.step(DT);
+    assert!(hurt(&g, 2000.));
+}
+
+#[test]
+fn a_triggered_skill_never_beats_its_cooldown() {
+    let (mut g, x) = triggered(Trigger::Kills(1));
+    g.spawn(x, 1e9, false).frozen = 100.;
+    let (rate, mut casts) = (g.wardens[0].fighter.attacks[1].rate, 0);
+    for _ in 0..60 * 10 {
+        doomed(&mut g, x);
+        g.step(DT);
+        casts += fire_casts(&g);
+    }
+    let cap = (10. * rate).ceil() as usize;
+    assert!((cap - 2..=cap).contains(&casts), "{casts} casts, cap {cap}");
+}
+
+#[test]
+fn skills_that_trigger_each_other_cannot_loop() {
+    let mut g = Game::new(1, vec![], 1);
+    g.gold = 1000;
+    for (id, spot) in [(1, 4), (2, 5)] {
+        let mut f = fighter(10);
+        f.id = id;
+        for trigger in [Trigger::FrozenKill, Trigger::Kills(1)] {
+            let mut a = fighter(5).attacks[0].clone();
+            (a.trigger, a.damage, a.range, a.chains.explode) = (Some(trigger), 1e6, 20., 1.);
+            f.attacks.push(a);
+        }
+        g.place(f, spot);
+    }
+    g.start_wave();
+    for i in 0..400 {
+        g.spawn(i as f32 * 0.05, 5., false).frozen = 60.;
+    }
+    let rate = g.wardens[0].fighter.attacks[1].rate;
+    let mut casts = 0;
+    for _ in 0..60 * 5 {
+        g.step(DT);
+        assert!(fire_casts(&g) <= 4, "each of the four fires at most once a step");
+        casts += fire_casts(&g);
+    }
+    assert!(casts > 0 && casts <= 4 * ((5. * rate).ceil() as usize + 1), "{casts} casts");
+}
+
+#[test]
+fn a_trigger_gem_needs_another_attack_and_only_one_counts_per_skill() {
+    let mut p = Profile::new(3);
+    let m = &mut p.roster[0];
+    m.level = 10;
+    m.slots = vec![SkillSlot { skill: Some(Gem::new(GemKind::Skill(5))), supports: vec![None; 2] }];
+    let plain = m.fighter().attacks[0].clone();
+    m.slots[0].supports[0] = Some(Gem::new(GemKind::Support(support("Massacre"))));
+    let alone = &m.fighter().attacks[0];
+    assert_eq!((m.idle_trigger(), alone.trigger, alone.damage), (Some(0), None, plain.damage));
+
+    m.slots.push(SkillSlot { skill: Some(Gem::new(GemKind::Skill(0))), supports: vec![None; 2] });
+    let linked = m.fighter().attacks[0].clone();
+    assert_eq!(linked.trigger, Some(Trigger::Kills(10)));
+    assert!(linked.damage > plain.damage);
+    let volley = m.fighter().attacks[1].clone();
+    assert!((m.dps() - volley.damage * volley.rate * (1. + volley.crit * (volley.crit_damage - 1.))).abs() < 0.01);
+
+    m.slots[0].supports[1] = Some(Gem::new(GemKind::Support(support("Last Stand"))));
+    let both = &m.fighter().attacks[0];
+    assert_eq!((both.trigger, both.damage), (linked.trigger, linked.damage), "the second trigger adds nothing");
+
+    // Both skills triggered: the first keeps its cooldown.
+    m.slots[1].supports[0] = Some(Gem::new(GemKind::Support(support("Cold Harvest"))));
+    let fighter = m.fighter();
+    assert_eq!(fighter.attacks.iter().map(|a| a.trigger).collect::<Vec<_>>(), [None, Some(Trigger::FrozenKill)]);
+}
+
+#[test]
+fn a_run_saved_before_trigger_gems_still_loads() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    let mut save: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
+    let attack = save["run"]["wardens"][0]["fighter"]["attacks"][0].as_object_mut().unwrap();
+    assert!(attack.remove("trigger").is_some());
+    let loaded = Profile::load(&save.to_string()).unwrap();
+    assert_eq!(loaded.run.unwrap().wardens[0].fighter.attacks[0].trigger, None);
+}
+
+/// `cargo test --release --test rules load_report -- --ignored --nocapture`: time per step with a crowd and every chain on.
+#[test]
+#[ignore]
+fn load_report() {
+    for (count, hp) in [(250, 60.), (325, 60.), (400, 60.), (250, 1000.), (325, 1000.), (400, 1000.)] {
+        let mut g = Game::new(1, vec![], 1);
+        (g.gold, g.lives) = (1000, 1_000_000);
+        for (n, skill) in [0, 5, 6, 7, 1].into_iter().enumerate() {
+            let mut f = fighter(skill);
+            f.id = n as u32;
+            f.attacks[0].chains = Chains { explode: 0.15, proliferate: true, shatter: true, shock_jump: true, bleed: true, poison: true };
+            f.attacks[0].range = 6.;
+            g.place(f, PLAN[n]);
+        }
+        if std::env::var("TOE_TRIGGERS").is_ok() {
+            // Each Warden also carries all three triggers, fed by each other's kills.
+            for w in &mut g.wardens {
+                for trigger in [Trigger::FrozenKill, Trigger::Kills(10), Trigger::Breach(0.75)] {
+                    let mut a = w.fighter.attacks[0].clone();
+                    a.trigger = Some(trigger);
+                    w.fighter.attacks.push(a);
+                }
+            }
+        }
+        g.start_wave();
+        let splitters = std::env::var("TOE_SPLITTERS").is_ok();
+        for i in 0..count {
+            let e = g.spawn(path_length(0) * 0.6 * i as f32 / count as f32, hp, false);
+            // The map's share: the last 3 of every 10.
+            e.family = (splitters && i % 10 >= 7).then_some(Family::Splitters);
+        }
+        let (mut times, mut shots, mut peak) = (Vec::new(), 0, 0);
+        while g.phase == Phase::Wave && times.len() < 60 * 120 {
+            let start = std::time::Instant::now();
+            g.step(DT);
+            times.push(start.elapsed().as_secs_f64() * 1e6);
+            shots += g.effects.iter().filter(|e| matches!(e, Effect::Shot { .. })).count();
+            peak = peak.max(g.effects.len());
+        }
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        times.sort_by(f64::total_cmp);
+        println!("{count} enemies of {hp} life: {} steps, mean {mean:.1} us, p99 {:.1} us, max {:.1} us, {shots} casts, peak {peak} effects/step", times.len(), times[times.len() * 99 / 100], times[times.len() - 1]);
+    }
+}
+
+/// A free map standing just before `wave`.
+fn before_wave(wave: u32) -> Game {
+    let mut g = Game::new(1, vec![], 1);
+    g.wave = wave - 1;
+    g
+}
+
+#[test]
+fn three_omens_are_offered_only_before_waves_5_and_15() {
+    for wave in 1..=WAVES {
+        let offered = before_wave(wave).omens();
+        assert_eq!(offered.is_some(), wave == 5 || wave == 15, "wave {wave}");
+        if let Some([a, b, c]) = offered {
+            assert!(a.curse != b.curse && a.curse != c.curse && b.curse != c.curse);
+            assert!(a.prize != b.prize && a.prize != c.prize && b.prize != c.prize);
+        }
+    }
+}
+
+#[test]
+fn an_omen_lasts_one_wave_and_refusing_leaves_it_normal() {
+    let mut g = before_wave(5);
+    assert!(g.omen_pending());
+    assert!(g.choose_omen(None));
+    assert!(!g.omen_pending() && g.start_wave());
+    assert_eq!(g.omen(), None);
+
+    let mut g = before_wave(5);
+    assert!(g.choose_omen(Some(1)));
+    let chosen = g.omens().unwrap()[1];
+    g.start_wave();
+    assert_eq!(g.omen(), Some(chosen));
+    assert!(!g.choose_omen(None), "no changing your mind mid-wave");
+    g.phase = Phase::Build;
+    g.start_wave();
+    assert_eq!(g.omen(), None, "wave 6 is normal again");
+}
+
+#[test]
+fn each_curse_hardens_the_monsters_of_that_wave() {
+    let march = |curse| {
+        let mut g = before_wave(5);
+        g.omen = Some(Omen { curse, prize: Prize::Rarity });
+        g.omen_wave = 5;
+        g.start_wave();
+        let e = g.spawn(0., 100., false);
+        let (hp, armour, resist) = (e.hp, e.armour, e.resist);
+        g.step(DT);
+        (hp, armour, resist, g.enemies[0].distance)
+    };
+    let mut plain = before_wave(5);
+    plain.start_wave();
+    let e = plain.spawn(0., 100., false);
+    let (hp, armour, resist) = (e.hp, e.armour, e.resist);
+    plain.step(DT);
+    let far = plain.enemies[0].distance;
+
+    assert_eq!(march(Curse::Life).0, hp * 2.);
+    assert_eq!(march(Curse::Armour).1, armour + 100.);
+    assert_eq!(march(Curse::Resist).2, resist + 0.3);
+    assert!(march(Curse::Swift).3 > far * 1.25);
+}
+
+#[test]
+fn a_chosen_omen_survives_reloading_in_the_middle_of_its_wave() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.place(0, 4);
+    p.run.as_mut().unwrap().wave = 4;
+    let offer = p.run.as_ref().unwrap().omens().unwrap();
+    assert!(p.run.as_mut().unwrap().choose_omen(Some(2)));
+    p.start_wave();
+    for _ in 0..30 {
+        p.step(DT);
+    }
+    let mut loaded = Profile::load(&p.save()).unwrap();
+    let g = loaded.run.as_ref().unwrap();
+    assert_eq!((g.wave, g.omen_pending()), (4, false));
+    assert_eq!(g.omens(), Some(offer));
+    loaded.start_wave();
+    assert_eq!(loaded.run.unwrap().omen(), Some(offer[2]));
+}
+
+#[test]
+fn a_run_saved_before_omens_still_loads_and_gets_the_offer() {
+    let mut p = Profile::new(3);
+    p.start_map(None);
+    p.run.as_mut().unwrap().wave = 4;
+    let mut old: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
+    let run = old["run"].as_object_mut().unwrap();
+    run.remove("omen");
+    run.remove("omen_wave");
+    let loaded = Profile::load(&old.to_string()).unwrap();
+    assert!(loaded.run.unwrap().omen_pending());
+}
+
+/// A warband in wave 5 under a prize, or a normal wave 5.
+fn omen_wave_5(prize: Option<Prize>) -> Profile {
+    let mut p = Profile::new(11);
+    p.start_map(None);
+    p.place(0, 4);
+    let g = p.run.as_mut().unwrap();
+    g.wave = 4;
+    g.omen = prize.map(|prize| Omen { curse: Curse::Armour, prize });
+    g.omen_wave = 5;
+    p.start_wave();
+    p
+}
+
+/// One step in which everything on the road burns to death.
+fn burn(p: &mut Profile) -> Option<Report> {
+    for e in &mut p.run.as_mut().unwrap().enemies {
+        e.ignite = (1e9, 1.);
+    }
+    p.step(DT)
+}
+
+/// Items, and the share of them above common, from 4000 kills.
+fn haul(prize: Option<Prize>) -> (usize, f32) {
+    let mut p = omen_wave_5(prize);
+    for _ in 0..4000 {
+        p.run.as_mut().unwrap().spawn(0., 5., false);
+    }
+    burn(&mut p);
+    let found: Vec<Rarity> = p.pending.iter().filter_map(|l| match l { Loot::Item(i) => Some(i.rarity), _ => None }).collect();
+    let better = found.iter().filter(|&&r| r > Rarity::Normal).count();
+    (found.len(), better as f32 / found.len() as f32)
+}
+
+#[test]
+fn the_item_prizes_pay_what_they_promise() {
+    let (items, better) = haul(None);
+    assert!(haul(Some(Prize::Quantity)).0 > items);
+    assert!(haul(Some(Prize::Rarity)).1 > better * 1.2);
+}
+
+#[test]
+fn the_experience_prize_pays_a_quarter_more() {
+    let xp = |prize| {
+        let mut p = omen_wave_5(prize);
+        while burn(&mut p).is_none() {}
+        let m = &p.roster[0];
+        (1..m.level).map(|l| 200 * l).sum::<u32>() + m.xp
+    };
+    let plain = xp(None);
+    assert_eq!(xp(Some(Prize::Experience)), plain * 5 / 4);
+}
+
+#[test]
+fn the_halves_of_a_splitter_keep_the_omen_on_its_wave() {
+    let mut g = before_wave(5);
+    g.omen = Some(Omen { curse: Curse::Resist, prize: Prize::Rarity });
+    g.omen_wave = 5;
+    g.start_wave();
+    let parent = g.spawn(1., 100., false);
+    (parent.hp, parent.bleed, parent.family) = (0.1, (1000., 1.), Some(Family::Splitters));
+    let resist = parent.resist;
+    g.step(DT);
+    let halves: Vec<_> = g.enemies.iter().filter(|e| e.child).collect();
+    assert_eq!(halves.len(), 2);
+    assert!(resist > 0. && halves.iter().all(|e| e.resist == resist));
 }

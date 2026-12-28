@@ -82,6 +82,7 @@ fn skills(ui: &mut ChildSpawnerCommands, page: usize) {
 
 fn supports(ui: &mut ChildSpawnerCommands, page: usize) {
     label(ui, "Support gems go in the sockets under a skill and change only that skill.", 14., DIM);
+    label(ui, "Triggers: the skill is cast where the event happens, never faster than its normal rate. A Warden needs another attack skill on cooldown.", 14., DIM);
     grid(ui, page, SUPPORTS.len(), SUPPORTS_PER_PAGE, 290., |c, i| {
         let s = &SUPPORTS[i];
         label(c, s.name, 17., GOLD);
@@ -104,7 +105,7 @@ fn enemies(ui: &mut ChildSpawnerCommands, art: &Art) {
     label(ui, "Life grows with the wave and the map tier. Armour reduces physical damage, resistance the other kinds.", 14., DIM);
     columns(ui, |cols| {
         let mut card = |image: Handle<Image>, name: &str, edge: Color, lines: &[&str]| {
-            panel(cols, 280., edge, |c| {
+            panel(cols, 225., edge, |c| {
                 row(c, |r| {
                     icon(r, image, 36.);
                     label(r, name, 16., GOLD);
@@ -117,6 +118,14 @@ fn enemies(ui: &mut ChildSpawnerCommands, art: &Art) {
         for (image, name) in art.foes.iter().zip(["Ghoul", "Imp", "Beetle"]) {
             card(image.clone(), name, EDGE, &["The bulk of every wave.", "Costs 1 life if it gets through."]);
         }
+        card(art.runner.clone(), "Runner", EDGE, &[
+            "On some maps, 3 in 10 of each wave. 60% life, 60% faster.",
+            "Costs 1 life.",
+        ]);
+        card(art.splitter.clone(), "Splitter", EDGE, &[
+            "On some maps, 3 in 10 of each wave. Splits in two with 40% of its life each.",
+            "Each half costs 1 life and gives no gold, XP or loot.",
+        ]);
         card(art.brute.clone(), "Elite brute", CHOSEN, &[
             "Ends every 5th wave. 40x life, 50 armour, 20% resistance.",
             "Every 10th wave it stuns Wardens within 3 m.",

@@ -109,7 +109,7 @@ impl Fx {
                 }
                 self.burst(world(at), damage_color(kind), 6, 3.);
             }
-            Effect::Death { at, elite, boss } => {
+            Effect::Death { at, elite, boss, .. } => {
                 if self.stains.len() >= MAX_STAINS {
                     self.stains.pop_front();
                 }
@@ -261,6 +261,10 @@ fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
         if !taken {
             pad.tint = Color::srgba(0.8, 0.8, 0.85, 0.8);
         }
+        if let Some(terrain) = game.terrain(i) {
+            // At the pad's corner and above the sprites, so a Warden does not hide it.
+            list.add(&art.terrains[terrain as usize], world(spot) + Vec2::new(-0.45, 0.35) * M, 0.45, 5.5);
+        }
     }
 
     for stain in &fx.stains {
@@ -345,6 +349,12 @@ fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
         } else if e.elite {
             list.add(&art.glow, at, 1.2, 2.9).tint = Color::srgba(0.7, 0.3, 1., 0.35);
             list.add(&art.brute, at, 0.85, 3.9)
+        } else if e.family == Some(Family::Runners) {
+            list.add(&art.runner, at, 0.5, z)
+        } else if e.family == Some(Family::Splitters) {
+            list.add(&art.splitter, at, 0.6, z)
+        } else if e.child {
+            list.add(&art.splitter, at, 0.34, z)
         } else {
             let kind = (game.wave as usize / 3 + usize::from(e.lane > 0.35)) % 3;
             list.add(&art.foes[kind], at, 0.46, z)

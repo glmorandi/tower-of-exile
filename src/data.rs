@@ -178,6 +178,18 @@ pub enum Mod {
     Knockback(f32),
     /// Longer lasting ground and minions.
     Duration(f32),
+    /// The skill leaves its cooldown and is cast where this event happens.
+    Trigger(Trigger),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Trigger {
+    /// The Warden kills a frozen enemy.
+    FrozenKill,
+    /// This many enemies die in reach.
+    Kills(u32),
+    /// An enemy passes this share of the path.
+    Breach(f32),
 }
 
 /// Which skills a support works with.
@@ -220,7 +232,7 @@ const fn support(name: &'static str, fits: Fits, mods: &'static [Mod]) -> Suppor
     Support { name, fits, mods }
 }
 
-pub const SUPPORTS: [Support; 29] = [
+pub const SUPPORTS: [Support; 32] = [
     support("Brutality", Fits::Any, &[Mod::Damage(0.3)]),
     support("Haste", Fits::Attack, &[Mod::Speed(0.25)]),
     support("Far Sight", Fits::Attack, &[Mod::Range(0.75)]),
@@ -250,6 +262,10 @@ pub const SUPPORTS: [Support; 29] = [
     support("Lingering", Fits::Lasting, &[Mod::Duration(0.5)]),
     support("Legion", Fits::Minion, &[Mod::Projectiles(2), Mod::Damage(-0.2)]),
     support("Brittle Earth", Fits::Lasting, &[Mod::Damage(0.35)]),
+    // Saves point at these by index: add new ones at the end.
+    support("Cold Harvest", Fits::Any, &[Mod::Trigger(Trigger::FrozenKill), Mod::Damage(0.5)]),
+    support("Massacre", Fits::Any, &[Mod::Trigger(Trigger::Kills(10)), Mod::Damage(0.5)]),
+    support("Last Stand", Fits::Any, &[Mod::Trigger(Trigger::Breach(0.75)), Mod::Damage(0.5)]),
 ];
 
 pub struct Trait {
@@ -443,6 +459,39 @@ pub const COMMANDER: [(&str, &str, u8); 9] = [
     ("Drillmaster", "+10% experience", 5),
 ];
 
+/// A special build spot: what a Warden gains there and what it gives up.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Terrain {
+    Watchtower,
+    Shrine,
+    Crypt,
+}
+
+impl Terrain {
+    pub const ALL: [Terrain; 3] = [Terrain::Watchtower, Terrain::Shrine, Terrain::Crypt];
+
+    pub fn name(self) -> &'static str {
+        ["Watchtower", "Shrine", "Crypt"][self as usize]
+    }
+
+    /// Gain and loss on a line each: spots are barely a metre apart.
+    pub fn effect(self) -> &'static str {
+        match self {
+            Terrain::Watchtower => "+1m range\n-25% speed",
+            Terrain::Shrine => "+50% aura\n-25% damage",
+            Terrain::Crypt => "15% explode\n-0.75m range",
+        }
+    }
+
+    pub fn mods(self) -> &'static [Mod] {
+        match self {
+            Terrain::Watchtower => &[Mod::Range(1.), Mod::Speed(-0.25)],
+            Terrain::Shrine => &[Mod::AuraEffect(0.5), Mod::Damage(-0.25)],
+            Terrain::Crypt => &[Mod::Explode(0.15), Mod::Range(-0.75)],
+        }
+    }
+}
+
 pub struct Layout {
     pub name: &'static str,
     pub path: &'static [(f32, f32)],
@@ -509,6 +558,29 @@ impl Boss {
     pub fn name(self) -> &'static str {
         ["The Jailer (stuns)", "The Sapper (cuts damage)", "The Rimelord (slows attacks)", "The Veil (cuts range)",
          "The Drowned King", "The Ashen Queen", "The First Exile"][self as usize]
+    }
+}
+
+/// A pack with its own behaviour, at most one per map.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Family {
+    Runners,
+    Splitters,
+}
+
+impl Family {
+    pub fn name(self) -> &'static str {
+        match self {
+            Family::Runners => "runners",
+            Family::Splitters => "splitters",
+        }
+    }
+
+    pub fn warning(self) -> &'static str {
+        match self {
+            Family::Runners => "Runners: 3 in 10 monsters are fast and frail",
+            Family::Splitters => "Splitters: 3 in 10 monsters split in two when killed",
+        }
     }
 }
 

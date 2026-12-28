@@ -131,6 +131,28 @@ pub const BEETLE: &[&str] = &[
     "..k.kPPk.k..",
     ".....kk.....",
 ];
+pub const RUNNER: &[&str] = &[
+    ".........oo.",
+    "........ooko",
+    ".......oooo.",
+    "..y...ooo...",
+    "...yyooooyy.",
+    "....ooo.....",
+    "...oooo.....",
+    "..oo..oo....",
+    ".oo....oo...",
+    "oo......n...",
+];
+pub const SPLITTER: &[&str] = &[
+    "..cc....cc..",
+    ".cccc..cccc.",
+    "cckcc..cckcc",
+    "cccccbbccccc",
+    "cccccbbccccc",
+    "cbccc..cccbc",
+    "cbbcc..ccbbc",
+    ".bbbb..bbbb.",
+];
 pub const BRUTE: &[&str] = &[
     "..w........w..",
     "..ww......ww..",
@@ -293,6 +315,39 @@ pub const TUFT: &[&str] = &[
     "..eE.eE.eE..",
     "...eEeEEe...",
     "....EEEE....",
+];
+pub const WATCHTOWER: &[&str] = &[
+    "k.kk.kk.k",
+    "kwkwkwkwk",
+    "kwwwwwwwk",
+    ".kgggggk.",
+    ".kgkkkgk.",
+    ".kgkkkgk.",
+    ".kgggggk.",
+    "kGGGGGGGk",
+    "kkkkkkkkk",
+];
+pub const SHRINE: &[&str] = &[
+    "....k....",
+    "...kyk...",
+    "..kyyyk..",
+    "kkyywyykk",
+    "kyywwwyyk",
+    "kkyywyykk",
+    "..kyyyk..",
+    "...kyk...",
+    "....k....",
+];
+pub const CRYPT: &[&str] = &[
+    "..kkkkk..",
+    ".kpppppk.",
+    "kpppppppk",
+    "kpkkpkkpk",
+    "kpkkpkkpk",
+    "kpppkpppk",
+    ".kpppppk.",
+    ".kpkpkpk.",
+    "..kkkkk..",
 ];
 pub const PAD: &[&str] = &[
     "....gggggggg....",
@@ -478,6 +533,8 @@ pub(crate) struct Art {
     wardens: [Handle<Image>; 4],
     /// Ghoul, imp, beetle.
     pub foes: [Handle<Image>; 3],
+    pub runner: Handle<Image>,
+    pub splitter: Handle<Image>,
     pub brute: Handle<Image>,
     pub boss: Handle<Image>,
     pub skeleton: Handle<Image>,
@@ -487,6 +544,8 @@ pub(crate) struct Art {
     pub scroll: Handle<Image>,
     pub decor: [Handle<Image>; 4],
     pub pad: Handle<Image>,
+    /// In the order of `Terrain::ALL`.
+    pub terrains: [Handle<Image>; 3],
     pub gate: Handle<Image>,
     pub keep: Handle<Image>,
     pub glow: Handle<Image>,
@@ -507,6 +566,8 @@ pub(crate) fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         wardens: [RANGER, MAGE, WARRIOR, TEMPLAR].map(|r| add(draw(r))),
         foes: [GHOUL, IMP, BEETLE].map(|r| add(draw(r))),
         brute: add(draw(BRUTE)),
+        runner: add(draw(RUNNER)),
+        splitter: add(draw(SPLITTER)),
         boss: add(draw(BOSS)),
         skeleton: add(draw(SKELETON)),
         slots: [WEAPON, ARMOUR, AMULET, RING, RELIC].map(|r| add(draw(r))),
@@ -514,6 +575,7 @@ pub(crate) fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         scroll: add(draw(SCROLL)),
         decor: [ROCK, TREE, BONES, TUFT].map(|r| add(draw(r))),
         pad: add(draw(PAD)),
+        terrains: [WATCHTOWER, SHRINE, CRYPT].map(|r| add(draw(r))),
         gate: add(draw(GATE)),
         keep: add(draw(KEEP)),
         glow: add(glow()),

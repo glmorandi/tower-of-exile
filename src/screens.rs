@@ -204,6 +204,9 @@ fn maps(ui: &mut ChildSpawnerCommands, s: &Session) {
                 for m in &map.mods {
                     label(c, format!("- {}", m.name()), 14., Color::WHITE);
                 }
+                if let Some(family) = map.family {
+                    label(c, format!("! {}", family.warning()), 14., BAD);
+                }
                 row(c, |r| {
                     colored(r, "Run", Action::StartMap(Some(i)), GO);
                     for (orb, name) in ORBS.iter().enumerate().take(2) {
@@ -366,6 +369,13 @@ fn spawn_map(commands: &mut Commands, s: &Session) {
         };
         let below = if w.is_some() { 0.55 } else { 0.05 };
         commands.spawn((OnScreen, Text2d::new(label), small.clone(), TextColor(tint), Transform::from_translation((world(*spot) - Vec2::Y * below * M).extend(8.8))));
+        if let Some(t) = game.terrain(i) {
+            let note = format!("{}\n{}", t.name(), t.effect());
+            // Under the spot, or over it along the bottom edge so it stays on the field.
+            let lift = if spot.1 > 8. { 1.15 } else { -(below + 0.5) };
+            let at = Transform::from_translation((world(*spot) + Vec2::Y * lift * M).extend(8.8));
+            commands.spawn((OnScreen, Text2d::new(note), TextFont { font_size: FontSize::Px(11.), ..default() }, TextLayout::justify(Justify::Center), TextColor(Color::srgb(1., 0.85, 0.45)), at));
+        }
     }
 }
 
@@ -398,10 +408,23 @@ fn battle(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
                 button(r, ">", Action::Page(page + 1), false);
             }
         });
+        if let Some(offer) = game.omens() {
+            let answered = !game.omen_pending();
+            row(bar, |r| {
+                for (i, (omen, key)) in offer.into_iter().zip(["Z", "X", "C"]).enumerate() {
+                    button(r, format!("[{key}] {}\nfor {}", omen.curse.name(), omen.prize.name()), Action::Omen(Some(i)), answered && game.omen == Some(omen));
+                }
+                button(r, "[V] Refuse all", Action::Omen(None), answered && game.omen.is_none());
+            });
+        }
         row(bar, |r| {
             if game.phase == Phase::Build {
                 colored(r, "Start wave (Space)", Action::StartWave, GO);
                 button(r, "Edit build", Action::Open(s.merc), false);
+                if let Some(m) = s.profile.roster.get(s.merc) {
+                    let order = if m.elite_first { "Target: elite/boss" } else { "Target: front" };
+                    button(r, order, Action::TargetOrder, m.elite_first);
+                }
             }
             button(r, "Slower", Action::Speed(-1), false);
             button(r, "Faster", Action::Speed(1), false);
@@ -463,11 +486,16 @@ pub(crate) fn refresh(s: Res<Session>, mut status: Query<&mut Text, With<Status>
             if let Some(boss) = g.enemies.iter().find_map(|e| e.boss) {
                 line += &format!("\nBoss: {}", boss.name());
             }
+            if let Some(o) = g.omen().filter(|_| g.phase == Phase::Wave) {
+                line += &format!("\nOmen: {} for {}", o.curse.name(), o.prize.name());
+            }
             if g.phase == Phase::Build {
                 let hint = if g.wardens.is_empty() {
                     "Pick a Warden below, then tap a numbered spot (keys: Q-Y, then 1-0).".into()
                 } else if g.wave == 0 {
                     format!("Space or Start wave. First up: {}. Tap your Warden's spot again to take them back.", g.next_wave())
+                } else if g.omen_pending() {
+                    format!("Next: {}.\nOmens: take a harder wave for a prize, or refuse, to go on.", g.next_wave())
                 } else if s.profile.auto {
                     format!("Next: {} in {:.0}...", g.next_wave(), s.countdown.ceil())
                 } else {

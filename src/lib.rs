@@ -87,6 +87,10 @@ pub(crate) enum Action {
     StartMap(Option<usize>),
     LeaveMap,
     StartWave,
+    /// Switch the selected Warden between shooting the leader and elites first.
+    TargetOrder,
+    /// Accept one of the three omens, or None to refuse them.
+    Omen(Option<usize>),
     Speed(i32),
     Hire(usize),
     Dismiss(usize),
@@ -179,8 +183,10 @@ fn look(s: Res<Session>, camera: Single<(&mut Transform, &mut Projection), With<
     let (mut transform, mut projection) = camera.into_inner();
     let zoom = if s.screen == Screen::Tree { s.zoom } else { 1 };
     let focus = s.profile.roster.get(s.merc).map_or(Vec2::ZERO, |m| node_position(s.node.unwrap_or(class_start(m.class))));
+    // The omen row makes the bottom bar taller, so the whole field has to fit above it.
+    let omens = s.screen == Screen::Battle && s.profile.run.as_ref().is_some_and(|g| g.omens().is_some());
     let at = match s.screen {
-        Screen::Battle => Vec2::Y * -0.5 * M,
+        Screen::Battle => Vec2::Y * if omens { -1.08 } else { -0.5 } * M,
         _ if zoom > 1 => focus,
         _ => Vec2::ZERO,
     };
@@ -188,7 +194,7 @@ fn look(s: Res<Session>, camera: Single<(&mut Transform, &mut Projection), With<
         transform.translation = at.extend(transform.translation.z);
     }
     if let Projection::Orthographic(o) = &mut *projection {
-        let scale = 1. / zoom as f32;
+        let scale = if omens { 1.1 } else { 1. / zoom as f32 };
         if o.scale != scale {
             o.scale = scale;
         }
@@ -332,6 +338,12 @@ fn act(s: &mut Session, action: Action) {
             p.leave_map();
             (s.screen, s.stats) = (Screen::Maps, false);
         }
+        Action::Omen(pick) => {
+            if let Some(g) = p.run.as_mut() {
+                g.choose_omen(pick);
+            }
+        }
+        Action::StartWave if p.run.as_ref().is_some_and(|g| g.omen_pending()) => s.message = "Choose an omen or refuse them first.".into(),
         Action::StartWave => {
             if p.start_wave() {
                 let g = p.run.as_ref().unwrap();
@@ -427,6 +439,8 @@ fn act(s: &mut Session, action: Action) {
                 s.message = "That orb can't be used on this map.".into();
             }
         }
+        Action::TargetOrder if !in_wave => p.roster[merc].elite_first ^= true,
+        Action::TargetOrder => {}
         Action::StartEndless => {
             if p.start_endless() {
                 s.screen = Screen::Battle;
@@ -475,6 +489,11 @@ fn keys(mut s: ResMut<Session>, keys: Res<ButtonInput<KeyCode>>) {
     for (i, key) in [KeyQ, KeyW, KeyE, KeyR, KeyT, KeyY].into_iter().enumerate() {
         if keys.just_pressed(key) && i < s.profile.roster.len() {
             act(&mut s, Action::Pick(i));
+        }
+    }
+    for (key, pick) in [(KeyZ, Some(0)), (KeyX, Some(1)), (KeyC, Some(2)), (KeyV, None)] {
+        if keys.just_pressed(key) {
+            act(&mut s, Action::Omen(pick));
         }
     }
     if keys.just_pressed(KeyF) {
@@ -551,6 +570,10 @@ fn pointer(
     }
 }
 
+fn auto_may_start(g: &sim::Game) -> bool {
+    g.phase == Phase::Build && g.wave > 0 && !g.wardens.is_empty() && !g.omen_pending()
+}
+
 /// Fixed timestep: speed runs more steps, so it never changes outcomes.
 fn advance(mut commands: Commands, time: Res<Time>, mut s: ResMut<Session>, mut fx: ResMut<view::Fx>) {
     if s.screen != Screen::Battle {
@@ -559,7 +582,7 @@ fn advance(mut commands: Commands, time: Res<Time>, mut s: ResMut<Session>, mut 
     }
     let s = &mut *s;
     // Auto-start waits a moment so loot can be seen, and never starts an unmanned map.
-    let ready = s.profile.auto && s.profile.run.as_ref().is_some_and(|g| g.phase == Phase::Build && g.wave > 0 && !g.wardens.is_empty());
+    let ready = s.profile.auto && s.profile.run.as_ref().is_some_and(auto_may_start);
     if ready {
         s.countdown -= time.delta_secs().min(0.1);
         if s.countdown <= 0. {
@@ -642,7 +665,7 @@ fn draw_spots(s: Res<Session>, window: Single<&Window>, camera: Single<(&Camera,
         let at = world(spot);
         gizmos.circle_2d(at, 0.5 * M, color(m.class).with_alpha(0.7));
         if pointer.is_some_and(|p| p.distance(at) <= 0.7 * M) {
-            for a in &m.fighter().attacks {
+            for a in &m.fighter_on(game.terrain(i)).attacks {
                 gizmos.circle_2d(at, a.range * M, color(m.class));
             }
         }
@@ -693,6 +716,18 @@ mod tests {
         assert!(irreversible(&p, Action::LeaveMap));
         p.run.as_mut().unwrap().phase = Phase::Lost;
         assert!(!irreversible(&p, Action::LeaveMap));
+    }
+
+    #[test]
+    fn auto_waves_wait_for_the_omen_answer() {
+        let mut p = Profile::new(7);
+        p.start_map(None);
+        p.place(0, 4);
+        let g = p.run.as_mut().unwrap();
+        g.wave = 4;
+        assert!(!auto_may_start(g));
+        g.choose_omen(None);
+        assert!(auto_may_start(g));
     }
 
     #[test]

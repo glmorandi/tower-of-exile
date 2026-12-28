@@ -15,6 +15,12 @@ const SPEED: f32 = 1.5;
 const SPAWN: f32 = 0.08;
 const CHAIN_RADIUS: f32 = 1.5;
 const CHAIN_DELAY: f32 = 0.1;
+/// Out of every 10 monsters of a wave, this many (the last ones) belong to the map's family.
+const FAMILY_OF_TEN: u32 = 3;
+const RUNNER_SPEED: f32 = 1.6;
+const RUNNER_LIFE: f32 = 0.6;
+/// Share of its parent's life that each half of a splitter has.
+const CHILD_LIFE: f32 = 0.4;
 
 /// Which on-death effects a Warden's hits leave behind.
 #[derive(Clone, Copy, Default, Serialize, Deserialize, Debug)]
@@ -50,6 +56,9 @@ pub struct Attack {
     /// Multiplier on how long ground and minions last, above 1.
     #[serde(default)]
     pub duration: f32,
+    /// Cast by an event instead of on cooldown; `rate` then caps how often.
+    #[serde(default)]
+    pub trigger: Option<Trigger>,
 }
 
 /// A Warden's combat side, built from the profile.
@@ -58,6 +67,9 @@ pub struct Fighter {
     pub id: u32,
     pub class: Class,
     pub attacks: Vec<Attack>,
+    /// Shoot elites and bosses before the leader.
+    #[serde(default)]
+    pub elite_first: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -73,6 +85,9 @@ pub struct Warden {
     pub chill: f32,
     #[serde(default)]
     pub blind: f32,
+    /// Per attack: deaths counted and where the latest event waiting to be answered happened.
+    #[serde(skip)]
+    events: Vec<(u32, Option<(f32, f32)>)>,
 }
 
 impl Warden {
@@ -141,6 +156,11 @@ pub struct Enemy {
     /// Sideways offset on the road, so a pack reads as a crowd. Drawing only.
     #[serde(default)]
     pub lane: f32,
+    #[serde(default)]
+    pub family: Option<Family>,
+    /// Half of a splitter: worth no gold, XP or loot.
+    #[serde(default)]
+    pub child: bool,
 }
 
 /// Ground left by a Zone skill. Both it and minions vanish when the wave ends.
@@ -200,7 +220,7 @@ struct Blast {
 pub enum Effect {
     Shot { kind: Damage, from: (f32, f32), to: (f32, f32) },
     Blast { kind: Damage, at: (f32, f32) },
-    Death { at: (f32, f32), elite: bool, boss: bool },
+    Death { at: (f32, f32), elite: bool, boss: bool, child: bool },
 }
 
 #[derive(PartialEq, Eq, Debug, Clone, Copy, Serialize, Deserialize)]
@@ -209,6 +229,43 @@ pub enum Phase {
     Wave,
     Won,
     Lost,
+}
+
+/// The waves that can be made harder for a prize.
+const OMEN_WAVES: [u32; 2] = [5, 15];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Curse {
+    Life,
+    Swift,
+    Armour,
+    Resist,
+}
+
+impl Curse {
+    pub fn name(self) -> &'static str {
+        ["+100% monster life", "+30% monster speed", "+100 monster armour", "+30% monster resistances"][self as usize]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Prize {
+    Rarity,
+    Quantity,
+    Experience,
+}
+
+impl Prize {
+    pub fn name(self) -> &'static str {
+        ["+50% item rarity", "+10% item quantity", "+25% experience"][self as usize]
+    }
+}
+
+/// A harder wave and what it pays.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Omen {
+    pub curse: Curse,
+    pub prize: Prize,
 }
 
 /// One run of one map.
@@ -258,6 +315,16 @@ pub struct Game {
     pub leaked: u32,
     #[serde(default)]
     pub stats: Vec<Stat>,
+    /// The spots of this run that have special terrain.
+    #[serde(default)]
+    pub terrains: Vec<(usize, Terrain)>,
+    #[serde(default)]
+    pub family: Option<Family>,
+    /// The omen accepted for wave `omen_wave`; None there means all were refused.
+    #[serde(default)]
+    pub omen: Option<Omen>,
+    #[serde(default)]
+    pub omen_wave: u32,
     seed: u64,
 }
 
@@ -322,7 +389,7 @@ impl Game {
             tier, mods, gold: 200, lives: 100, wave: 0, phase: Phase::Build,
             wardens: Vec::new(), enemies: Vec::new(), kills: 0, elite_kills: 0,
             effects: Vec::new(), zones: Vec::new(), minions: Vec::new(), blasts: Vec::new(), to_spawn: 0, spawn_in: 0., elite_next: false,
-            spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false,
+            terrains: Vec::new(), spawned: 0, time: 0., leaked: 0, stats: Vec::new(), seed: seed | 1, omen: None, omen_wave: 0, boss_kills: 0, kind: MapKind::Normal, layout: 0, cap: CAP, boss_next: false, started: false, family: None,
         }
     }
 
@@ -333,7 +400,12 @@ impl Game {
     /// What the next wave holds, so it can be planned for.
     pub fn next_wave(&self) -> String {
         let wave = self.wave + 1;
-        let mut parts = vec![format!("{} monsters", self.wave_size(wave))];
+        let size = self.wave_size(wave);
+        let mut parts = vec![format!("{size} monsters")];
+        if let Some(family) = self.family {
+            let count = size / 10 * FAMILY_OF_TEN + (size % 10).saturating_sub(10 - FAMILY_OF_TEN);
+            parts[0] += &format!(" ({count} {})", family.name());
+        }
         if wave.is_multiple_of(5) {
             parts.push("a tough elite".into());
         }
@@ -343,8 +415,61 @@ impl Game {
         parts.join(" + ")
     }
 
+    /// The three omens on offer before the next wave, if it takes one.
+    pub fn omens(&self) -> Option<[Omen; 3]> {
+        let wave = self.wave + 1;
+        if self.phase != Phase::Build || !OMEN_WAVES.contains(&wave) {
+            return None;
+        }
+        // Drawn from a copy, so it survives reloading and leaves the run's rolls alone.
+        let mut seed = (self.seed ^ u64::from(wave).wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1;
+        let mut curses = [Curse::Life, Curse::Swift, Curse::Armour, Curse::Resist];
+        let mut prizes = [Prize::Rarity, Prize::Quantity, Prize::Experience];
+        for i in 0..3 {
+            curses.swap(i, i + (roll(&mut seed) * (4 - i) as f32) as usize);
+            prizes.swap(i, i + (roll(&mut seed) * (3 - i) as f32) as usize);
+        }
+        Some(std::array::from_fn(|i| Omen { curse: curses[i], prize: prizes[i] }))
+    }
+
+    /// An offer is waiting for an answer.
+    pub fn omen_pending(&self) -> bool {
+        self.omens().is_some() && self.omen_wave != self.wave + 1
+    }
+
+    /// Accepts one of the offered omens, or refuses them all with None.
+    pub fn choose_omen(&mut self, pick: Option<usize>) -> bool {
+        let Some(offer) = self.omens() else { return false };
+        self.omen = pick.and_then(|i| offer.get(i).copied());
+        self.omen_wave = self.wave + 1;
+        true
+    }
+
+    /// The omen on the current wave.
+    pub fn omen(&self) -> Option<Omen> {
+        self.omen.filter(|_| self.omen_wave == self.wave)
+    }
+
+    fn cursed(&self, curse: Curse) -> bool {
+        self.omen().is_some_and(|o| o.curse == curse)
+    }
+
     pub fn spot(&self, spot: usize) -> (f32, f32) {
         LAYOUTS[self.layout].spots[spot]
+    }
+
+    pub fn terrain(&self, spot: usize) -> Option<Terrain> {
+        self.terrains.iter().find(|t| t.0 == spot).map(|t| t.1)
+    }
+
+    /// Marks two spots with two different terrains, rolled apart from the combat seed.
+    pub fn mark_terrains(&mut self) {
+        let mut seed = (self.seed ^ 0x9E37_79B9_7F4A_7C15) | 1;
+        let mut pick = |n: usize| ((roll(&mut seed) * n as f32) as usize).min(n - 1);
+        let spots = LAYOUTS[self.layout].spots.len();
+        let (spot, kind) = (pick(spots), pick(3));
+        let other = ((spot + 1 + pick(spots - 1)) % spots, (kind + 1 + pick(2)) % 3);
+        self.terrains = vec![(spot, Terrain::ALL[kind]), (other.0, Terrain::ALL[other.1])];
     }
 
     fn life(&self) -> f32 {
@@ -369,14 +494,15 @@ impl Game {
             return false;
         }
         if let Some(w) = self.wardens.iter_mut().find(|w| w.fighter.id == fighter.id) {
-            w.spot = spot;
+            // The build depends on the spot's terrain.
+            (w.spot, w.fighter) = (spot, fighter);
             return true;
         }
         if self.gold < COST || self.wardens.len() >= self.cap {
             return false;
         }
         self.gold -= COST;
-        self.wardens.push(Warden { spot, fighter, cooldowns: Vec::new(), stun: 0., weak: 0., chill: 0., blind: 0. });
+        self.wardens.push(Warden { spot, fighter, cooldowns: Vec::new(), stun: 0., weak: 0., chill: 0., blind: 0., events: Vec::new() });
         true
     }
 
@@ -406,19 +532,25 @@ impl Game {
         (self.kills, self.elite_kills, self.boss_kills) = (0, 0, 0);
         for w in &mut self.wardens {
             w.cooldowns = vec![0.; w.fighter.attacks.len()];
+            w.events = vec![(0, None); w.fighter.attacks.len()];
             (w.stun, w.weak, w.chill, w.blind) = (0., 0., 0., 0.);
         }
         true
     }
 
     pub fn spawn(&mut self, along: f32, hp: f32, elite: bool) -> &mut Enemy {
-        let (x, y) = point_at(self.layout, along);
         let hp = if self.has(MapMod::Sturdy) { hp * 1.4 } else { hp };
-        let armour = if self.has(MapMod::Armoured) { 40. } else { 0. } + if elite { 50. } else { 0. };
-        let resist = if elite { 0.2 } else { 0. };
+        let hp = if self.cursed(Curse::Life) { hp * 2. } else { hp };
+        let armour = if self.has(MapMod::Armoured) { 40. } else { 0. } + if elite { 50. } else { 0. } + if self.cursed(Curse::Armour) { 100. } else { 0. };
+        let resist = if elite { 0.2 } else { 0. } + if self.cursed(Curse::Resist) { 0.3 } else { 0. };
+        self.add(Enemy { distance: along, hp, max_hp: hp, elite, armour, resist, stun_in: 3., ..Default::default() })
+    }
+
+    fn add(&mut self, mut enemy: Enemy) -> &mut Enemy {
         self.spawned = self.spawned.wrapping_add(1);
-        let lane = (self.spawned as f32 * 0.618).fract() - 0.5;
-        self.enemies.push(Enemy { lane, distance: along, x, y, hp, max_hp: hp, elite, armour, resist, stun_in: 3., ..Default::default() });
+        enemy.lane = (self.spawned as f32 * 0.618).fract() - 0.5;
+        (enemy.x, enemy.y) = point_at(self.layout, enemy.distance);
+        self.enemies.push(enemy);
         self.enemies.last_mut().unwrap()
     }
 
@@ -501,9 +633,11 @@ impl Game {
 
     fn die(&mut self, i: usize, kind: Damage) {
         let e = self.enemies[i].clone();
-        self.effects.push(Effect::Death { at: (e.x, e.y), elite: e.elite && e.boss.is_none(), boss: e.boss.is_some() });
-        self.gold += 1;
-        self.kills += 1;
+        self.effects.push(Effect::Death { at: (e.x, e.y), elite: e.elite && e.boss.is_none(), boss: e.boss.is_some(), child: e.child });
+        if !e.child {
+            self.gold += 1;
+            self.kills += 1;
+        }
         if e.boss.is_some() {
             self.boss_kills += 1;
         } else if e.elite {
@@ -529,10 +663,41 @@ impl Game {
         if c.shock_jump && e.shock > 0. {
             queue(Burst::Shock, e.by);
         }
+        self.notice_death((e.x, e.y), (e.frozen > 0.).then_some(e.by.owner));
         if self.has(MapMod::Mending) {
             for j in near(&self.enemies, (e.x, e.y), 0.5) {
                 let other = &mut self.enemies[j];
                 other.hp = (other.hp + other.max_hp * 0.02).min(other.max_hp);
+            }
+        }
+        if e.family == Some(Family::Splitters) {
+            for back in [0., 0.3] {
+                let hp = e.max_hp * CHILD_LIFE;
+                self.add(Enemy { child: true, distance: (e.distance - back).max(0.), hp, max_hp: hp, armour: e.armour, resist: e.resist, ..Default::default() });
+            }
+        }
+    }
+
+    /// `froze_by` is the Warden that made the kill, if the enemy was frozen.
+    fn notice_death(&mut self, at: (f32, f32), froze_by: Option<u32>) {
+        for w in &mut self.wardens {
+            let from = LAYOUTS[self.layout].spots[w.spot];
+            for (a, event) in w.fighter.attacks.iter().zip(&mut w.events) {
+                match a.trigger {
+                    Some(Trigger::FrozenKill) if froze_by == Some(w.fighter.id) => event.1 = Some(at),
+                    Some(Trigger::Kills(_)) if distance(from, at) <= a.range => *event = (event.0 + 1, Some(at)),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn notice_breach(&mut self, share: f32, at: (f32, f32)) {
+        for w in &mut self.wardens {
+            for (a, event) in w.fighter.attacks.iter().zip(&mut w.events) {
+                if a.trigger == Some(Trigger::Breach(share)) {
+                    event.1 = Some(at);
+                }
             }
         }
     }
@@ -603,16 +768,21 @@ impl Game {
         }
     }
 
-    fn attack(&mut self, w: usize, a: &Attack, scale: f32, crit: f32) -> bool {
+    /// `event` is where a triggered skill is cast; others aim around the Warden.
+    fn attack(&mut self, w: usize, a: &Attack, scale: f32, crit: f32, event: Option<(f32, f32)>) -> bool {
         let from = self.spot(self.wardens[w].spot);
         let blind = if self.wardens[w].blind > 0. { 0.6 } else { 1. };
-        let in_range = near(&self.enemies, from, a.range * blind);
-        // Furthest along the path; ties go to the weakest.
+        let in_range = near(&self.enemies, event.unwrap_or(from), a.range * blind);
+        // Elites and bosses if the Warden is set to them, then furthest along the path; ties go to the weakest.
+        let elite_first = self.wardens[w].fighter.elite_first;
         let mut order = in_range.clone();
         order.sort_by(|&x, &y| {
             let (x, y) = (&self.enemies[x], &self.enemies[y]);
-            y.distance.total_cmp(&x.distance).then(x.hp.total_cmp(&y.hp))
+            (elite_first && y.elite).cmp(&(elite_first && x.elite)).then(y.distance.total_cmp(&x.distance)).then(x.hp.total_cmp(&y.hp))
         });
+        if let Some(at) = event {
+            order.sort_by(|&x, &y| distance((self.enemies[x].x, self.enemies[x].y), at).total_cmp(&distance((self.enemies[y].x, self.enemies[y].y), at)));
+        }
         if order.is_empty() {
             return false;
         }
@@ -771,7 +941,10 @@ impl Game {
 
         self.spawn_in -= dt;
         while self.to_spawn > 0 && self.spawn_in <= 0. {
-            self.spawn(0., self.life(), false);
+            let n = self.wave_size(self.wave) - self.to_spawn;
+            let family = self.family.filter(|_| n % 10 >= 10 - FAMILY_OF_TEN);
+            let life = if family == Some(Family::Runners) { RUNNER_LIFE } else { 1. };
+            self.spawn(0., self.life() * life, false).family = family;
             self.to_spawn -= 1;
             self.spawn_in += SPAWN;
         }
@@ -811,6 +984,12 @@ impl Game {
         let end = path_length(layout);
         let wave_ten = self.wave.is_multiple_of(10);
         let mut abilities = Vec::new();
+        let mut breaches = Vec::new();
+        let breach = self.wardens.iter().flat_map(|w| &w.fighter.attacks).find_map(|a| match a.trigger {
+            Some(Trigger::Breach(share)) => Some(share),
+            _ => None,
+        });
+        let speed = SPEED * if self.cursed(Curse::Swift) { 1.3 } else { 1. };
         for e in &mut self.enemies {
             if e.hp <= 0. {
                 continue;
@@ -821,8 +1000,10 @@ impl Game {
             if boss {
                 slow = slow.min(0.3);
             }
+            let was = e.distance;
             if boss || e.frozen <= 0. {
-                e.distance += SPEED * if boss { 0.6 } else { 1. } * (1. - slow) * dt;
+                let pace = if boss { 0.6 } else if e.family == Some(Family::Runners) { RUNNER_SPEED } else { 1. };
+                e.distance += speed * pace * (1. - slow) * dt;
             }
             e.frozen -= dt;
             e.thaw -= dt;
@@ -832,6 +1013,11 @@ impl Game {
                 e.slow = 0.;
             }
             (e.x, e.y) = point_at(layout, e.distance);
+            if let Some(share) = breach
+                && was < end * share
+                && (end * share..end).contains(&e.distance) {
+                    breaches.push((share, (e.x, e.y)));
+                }
             if boss || (e.elite && wave_ten) {
                 e.stun_in -= dt;
                 if e.stun_in <= 0. {
@@ -847,6 +1033,9 @@ impl Game {
             }
         }
         self.enemies.retain(|e| e.distance < end && e.hp > 0.);
+        for (share, at) in breaches {
+            self.notice_breach(share, at);
+        }
         for (boss, at) in abilities {
             self.ability(boss, at);
         }
@@ -858,6 +1047,7 @@ impl Game {
             warden.chill -= dt;
             warden.blind -= dt;
             if warden.stun > 0. {
+                warden.events.iter_mut().for_each(|e| e.1 = None);
                 continue;
             }
             let weak = if warden.weak > 0. { 0.6 } else { 1. };
@@ -869,8 +1059,19 @@ impl Game {
                     continue;
                 }
                 self.wardens[w].cooldowns[n] -= dt;
-                if self.wardens[w].cooldowns[n] <= 0. && self.attack(w, &a, (1. + damage) * weak, crit) {
+                let ready = self.wardens[w].cooldowns[n] <= 0.;
+                // An event that finds the skill still cooling down is lost: this is what stops loops.
+                let event = self.wardens[w].events.get_mut(n).and_then(|e| e.1.take());
+                let due = match a.trigger {
+                    None => true,
+                    Some(Trigger::Kills(needed)) => event.is_some() && self.wardens[w].events[n].0 >= needed,
+                    Some(_) => event.is_some(),
+                };
+                if ready && due && self.attack(w, &a, (1. + damage) * weak, crit, event) {
                     self.wardens[w].cooldowns[n] = 1. / (a.rate * (1. + speed) * chill);
+                    if let Some(e) = self.wardens[w].events.get_mut(n) {
+                        e.0 = 0;
+                    }
                 }
             }
         }

@@ -94,3 +94,25 @@ A skill's own slow adds to other slows, up to 75%.
 
 ## Not built
 55. Creative mode; hover tooltips; a save location on Android; Android and iOS packaging (no SDKs on this machine). Touch, Linux and Windows are untested.
+
+## Terrain
+61. Each map marks two spots. Watchtower: +1 m range, −25% attack speed. Shrine: +50% aura and curse effect, −25% damage. Crypt: kills explode for 15%, −0.75 m range. Pinnacle and endless maps have terrain too; runs saved before it have none.
+
+## Monster families
+62. A dropped map is, in equal thirds, plain, runners or splitters; the Reforge orb rerolls the family with the modifiers. Pinnacle and endless maps have none.
+63. The family is the last 3 of every 10 monsters of a wave, so it arrives in small packs and never exceeds 30%.
+64. Runners have 60% life and ×1.6 speed. Each half of a splitter has 40% of its parent's life and keeps its armour and resistance, not its ailments.
+65. Halves still count in the per-Warden kill statistics and still set off on-death effects.
+
+## Target order
+66. The order is kept on the mercenary (not on the map), defaults to front, and is changed only from the battle bar between waves. "Elite/boss" treats both alike: the one furthest along is shot first.
+
+## Trigger supports
+67. Trigger supports give +50% damage; Massacre needs 10 deaths; Last Stand fires at 75% of the path. Cold Harvest counts only the Warden's own kills.
+68. Last Stand has no range limit. Events that find the skill on cooldown or the Warden stunned are lost. DPS estimates leave triggered skills out.
+
+## Omens
+69. The owner gave "+100% life for +50% rarity" and "+10% quantity" as examples. The other difficulties (+30% speed, +100 armour, +30% resistance) and the +25% XP prize are ours.
+70. "+50% item rarity" makes Magic and Rare 50% likelier and leaves Unique alone, like map modifiers.
+71. Omens are offered on every map kind, at waves 5 and 15 only, endless included.
+72. No difficulty adds monsters, so an omen pays no extra gold.

@@ -1,6 +1,6 @@
 //! Everything that persists between maps: roster, loot, gems, maps, saving.
 use crate::data::*;
-use crate::sim::{Attack, Chains, Effect, Fighter, Game, Phase, roll};
+use crate::sim::{Attack, Chains, Effect, Fighter, Game, Phase, Prize, roll};
 use serde::{Deserialize, Serialize};
 
 pub const ROSTER: usize = 20;
@@ -228,6 +228,9 @@ pub struct Merc {
     pub spec_taken: usize,
     #[serde(default)]
     pub growth_speed: f32,
+    /// Target order in battle: elites and bosses first instead of the leader.
+    #[serde(default)]
+    pub elite_first: bool,
 }
 
 impl Merc {
@@ -267,14 +270,45 @@ impl Merc {
         (0..self.slots.len()).filter(fitting).find_map(open).or_else(|| (0..self.slots.len()).find_map(open))
     }
 
+    /// The skill slot whose trigger support does nothing: a Warden keeps one attack on cooldown.
+    pub fn idle_trigger(&self) -> Option<usize> {
+        let attack = |s: usize| !matches!(SKILLS[s].shape, Shape::Aura(_) | Shape::Curse(_));
+        if self.spec.is_some_and(|s| attack(SPECS[s].skill)) {
+            return None;
+        }
+        let mut first = None;
+        for (n, slot) in self.slots.iter().enumerate() {
+            let Some(GemKind::Skill(index)) = slot.skill.map(|g| g.kind) else { continue };
+            if !attack(index) {
+                continue;
+            }
+            self.trigger_support(n, index)?;
+            first = first.or(Some(n));
+        }
+        first
+    }
+
+    /// The socket of the one trigger support that counts on a skill: the first that fits.
+    fn trigger_support(&self, slot: usize, skill: usize) -> Option<usize> {
+        self.slots[slot].supports.iter().take(self.open_supports(slot)).position(|g| {
+            matches!(g, Some(Gem { kind: GemKind::Support(s), .. }) if is_trigger(*s) && self.fits(*s, skill))
+        })
+    }
+
     /// Damage per second against one target, for comparing builds in menus.
+    /// Triggered skills are left out: how often they fire depends on the fight.
     pub fn dps(&self) -> f32 {
-        self.fighter().attacks.iter().map(|a| a.damage * a.rate * (1. + a.crit.min(1.) * (a.crit_damage - 1.))).sum()
+        self.fighter().attacks.iter().filter(|a| a.trigger.is_none()).map(|a| a.damage * a.rate * (1. + a.crit.min(1.) * (a.crit_damage - 1.))).sum()
     }
 
     /// Applies every bonus and returns what the Warden does in combat.
     pub fn fighter(&self) -> Fighter {
-        let mut shared: Vec<Mod> = Vec::new();
+        self.fighter_on(None)
+    }
+
+    /// The build as it fights from a spot with this terrain.
+    pub fn fighter_on(&self, terrain: Option<Terrain>) -> Fighter {
+        let mut shared: Vec<Mod> = terrain.map_or(Vec::new(), |t| t.mods().to_vec());
         for &t in &self.traits {
             shared.extend_from_slice(TRAITS[t].mods);
         }
@@ -289,13 +323,17 @@ impl Merc {
         }
         shared.push(Mod::Speed(self.growth_speed * (self.level - 1) as f32));
         let mut attacks = Vec::new();
+        let idle = self.idle_trigger();
         for (n, slot) in self.slots.iter().enumerate() {
             let Some(gem) = slot.skill else { continue };
             let GemKind::Skill(index) = gem.kind else { continue };
             let mut mods = shared.clone();
-            for support in slot.supports.iter().take(self.open_supports(n)).flatten() {
+            let trigger = self.trigger_support(n, index).filter(|_| idle != Some(n));
+            for (socket, support) in slot.supports.iter().take(self.open_supports(n)).enumerate() {
+                let Some(support) = support else { continue };
                 let GemKind::Support(s) = support.kind else { continue };
-                if self.fits(s, index) {
+                // A second trigger, or an idle one, gives nothing at all.
+                if self.fits(s, index) && (!is_trigger(s) || trigger == Some(socket)) {
                     mods.extend(support.support_mods());
                 }
             }
@@ -305,8 +343,12 @@ impl Merc {
             let level = (self.level / 5).clamp(1, GEM_CAP);
             attacks.push(build(SPECS[s].skill, &shared, level, self.growth * (self.level - 1) as f32));
         }
-        Fighter { id: self.id, class: self.class, attacks }
+        Fighter { id: self.id, class: self.class, attacks, elite_first: self.elite_first }
     }
+}
+
+fn is_trigger(support: usize) -> bool {
+    SUPPORTS[support].mods.iter().any(|m| matches!(m, Mod::Trigger(_)))
 }
 
 fn build(index: usize, mods: &[Mod], gem_level: u32, growth: f32) -> Attack {
@@ -316,7 +358,7 @@ fn build(index: usize, mods: &[Mod], gem_level: u32, growth: f32) -> Attack {
     let mut a = Attack {
         skill: index, shape: skill.shape, kind: skill.kind, damage: 0., rate: 0., range: 0., projectiles: 1,
         crit: 0.05, crit_damage: 1.5, penetration: 0., slow: 0.,
-        ailment: 0., chains: Chains::default(), cull: 0., knockback: 0., duration: 1.,
+        ailment: 0., chains: Chains::default(), cull: 0., knockback: 0., duration: 1., trigger: None,
     };
     // A skill's own slow adds to the best one found elsewhere, so no bonus is wasted.
     let mut own_slow = 0.;
@@ -350,6 +392,7 @@ fn build(index: usize, mods: &[Mod], gem_level: u32, growth: f32) -> Attack {
             Mod::Cull(v) => a.cull = a.cull.max(v),
             Mod::Knockback(v) => a.knockback = (a.knockback + v).min(2.),
             Mod::Duration(v) => a.duration += v,
+            Mod::Trigger(t) => a.trigger = Some(t),
         }
     }
     a.slow = (a.slow + own_slow).min(0.75);
@@ -383,11 +426,14 @@ pub struct Map {
     pub mods: Vec<MapMod>,
     #[serde(default)]
     pub kind: MapKind,
+    #[serde(default)]
+    pub family: Option<Family>,
 }
 
 impl Map {
     pub fn text(&self) -> String {
-        let mods: Vec<_> = self.mods.iter().map(|m| m.name()).collect();
+        let mut mods: Vec<_> = self.mods.iter().map(|m| m.name()).collect();
+        mods.extend(self.family.map(Family::name));
         let name = match self.kind {
             MapKind::Pinnacle(i) => format!("Pinnacle: {}", LAYOUTS[NORMAL_LAYOUTS + i as usize].name),
             _ => format!("Tier {}", self.tier),
@@ -433,7 +479,7 @@ fn split(m: Mod) -> (Mod, f32) {
         Cull(v) => (Cull(0.), v),
         Knockback(v) => (Knockback(0.), v),
         Duration(v) => (Duration(0.), v),
-        flag @ (Proliferate | Shatter | ShockJump | BleedSplash | PoisonSpread | Convert(_)) => (flag, 1.),
+        flag @ (Proliferate | Shatter | ShockJump | BleedSplash | PoisonSpread | Convert(_) | Trigger(_)) => (flag, 1.),
     }
 }
 
@@ -638,6 +684,7 @@ impl Profile {
             growth: 0.01 + roll(&mut self.seed) * 0.02 + 0.005 * rarity as u32 as f32,
             traits, level, xp: 0, slots, items: Default::default(), passives: Vec::new(), spec: None, spec_taken: 0,
             growth_speed: roll(&mut self.seed) * 0.006,
+            elite_first: false,
         }
     }
 
@@ -778,9 +825,12 @@ impl Profile {
         let map = match i {
             Some(i) if i < self.maps.len() => self.maps.remove(i),
             Some(_) => return false,
-            None => Map { tier: 1, mods: Vec::new(), kind: MapKind::Normal },
+            None => Map { tier: 1, mods: Vec::new(), kind: MapKind::Normal, family: None },
         };
         self.begin(map.tier, map.mods, map.kind);
+        if let Some(game) = &mut self.run {
+            game.family = map.family;
+        }
         true
     }
 
@@ -806,12 +856,14 @@ impl Profile {
         game.cap += self.rank(0) as usize;
         game.gold += 50 * self.rank(1);
         game.lives += 20 * self.rank(2);
+        game.mark_terrains();
         self.run = Some(game);
         self.tally = Tally { coin_before: self.coin, ..Tally::default() };
     }
 
     pub fn place(&mut self, merc: usize, spot: usize) -> bool {
-        let fighter = self.roster[merc].fighter();
+        let terrain = self.run.as_ref().and_then(|g| g.terrain(spot));
+        let fighter = self.roster[merc].fighter_on(terrain);
         self.run.as_mut().is_some_and(|g| g.place(fighter, spot))
     }
 
@@ -824,9 +876,10 @@ impl Profile {
     /// Refreshes placed Wardens with their latest build, then starts the wave.
     pub fn start_wave(&mut self) -> bool {
         let Some(game) = self.run.as_mut() else { return false };
+        let terrains = game.terrains.clone();
         for w in &mut game.wardens {
             if let Some(m) = self.roster.iter().find(|m| m.id == w.fighter.id) {
-                w.fighter = m.fighter();
+                w.fighter = m.fighter_on(terrains.iter().find(|t| t.0 == w.spot).map(|t| t.1));
             }
         }
         game.start_wave()
@@ -840,7 +893,7 @@ impl Profile {
         }
         game.step(dt);
         let deaths: Vec<_> = game.effects.iter().filter_map(|e| match *e {
-            Effect::Death { at, elite, boss } => Some((at, elite, boss)),
+            Effect::Death { at, elite, boss, child: false } => Some((at, elite, boss)),
             _ => None,
         }).collect();
         let done = game.phase != Phase::Wave;
@@ -858,6 +911,10 @@ impl Profile {
         (tier, game.mods.len() as u32, game.kind)
     }
 
+    fn prize(&self, prize: Prize) -> bool {
+        self.run.as_ref().and_then(|g| g.omen()).is_some_and(|o| o.prize == prize)
+    }
+
     fn drop_loot(&mut self, at: (f32, f32), elite: bool, boss: bool) {
         let (tier, mods, kind) = self.loot_tier();
         let quantity = 1. + 0.2 * mods as f32;
@@ -865,7 +922,8 @@ impl Profile {
         if boss {
             return self.boss_loot(at, tier, kind, mods);
         }
-        if self.chance(0.01 * loot) || elite {
+        let items = if self.prize(Prize::Quantity) { 1.1 } else { 1. };
+        if self.chance(0.01 * loot * items) || elite {
             let item = self.roll_item(tier, if elite { Rarity::Magic } else { Rarity::Normal }, mods);
             self.fall(at, Loot::Item(item));
         }
@@ -941,6 +999,7 @@ impl Profile {
         let mut report = Report::default();
 
         let xp = (kills + 49 * elites + 199 * bosses) * tier * (10 + self.rank(8)) / 10;
+        let xp = if self.prize(Prize::Experience) { xp * 5 / 4 } else { xp };
         for m in self.roster.iter_mut().filter(|m| fielded.contains(&m.id)) {
             m.xp += xp;
             while m.level < LEVEL_CAP && m.xp >= 200 * m.level {
@@ -1044,7 +1103,7 @@ impl Profile {
         }
         if tier >= 16 && kind == MapKind::Normal && self.chance(0.15) {
             let which = self.random(3) as u8;
-            self.fall(at, Loot::Map(Map { tier: 30, mods: Vec::new(), kind: MapKind::Pinnacle(which) }));
+            self.fall(at, Loot::Map(Map { tier: 30, mods: Vec::new(), kind: MapKind::Pinnacle(which), family: None }));
         }
     }
 
@@ -1081,7 +1140,8 @@ impl Profile {
                 mods.push(m);
             }
         }
-        Map { tier, mods, kind: MapKind::Normal }
+        let family = [None, Some(Family::Runners), Some(Family::Splitters)][self.random(3)];
+        Map { tier, mods, kind: MapKind::Normal, family }
     }
 
     pub(crate) fn unique(&mut self, unique: usize, tier: u32) -> Item {
@@ -1125,7 +1185,15 @@ impl Profile {
         // Modifiers never add to the unique chance.
         let base = self.random(1000);
         let r = if base >= 995 { base } else { (base + 30 * mods as usize).min(994) };
-        let rarity = match r { 0..=599 => Rarity::Normal, 600..=899 => Rarity::Magic, 900..=994 => Rarity::Rare, _ => Rarity::Unique }.max(floor);
+        // The rarity omen makes Magic and Rare 50% likelier; uniques stay as they were.
+        let (magic, rare) = if self.prize(Prize::Rarity) { (400, 853) } else { (600, 900) };
+        let rarity = match r {
+            995.. => Rarity::Unique,
+            _ if r >= rare => Rarity::Rare,
+            _ if r >= magic => Rarity::Magic,
+            _ => Rarity::Normal,
+        }
+        .max(floor);
         if rarity == Rarity::Unique {
             let which = DROP_UNIQUES[self.random(DROP_UNIQUES.len())];
             return self.unique(which, tier);
