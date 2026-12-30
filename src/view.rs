@@ -276,6 +276,15 @@ fn collect(list: &mut List, art: &Art, fx: &Fx, s: &Session, game: &Game) {
         d.tint = Color::srgba(1., 1., 1., 0.6 * (stain.left / 3.).min(1.));
     }
 
+    for stain in &fx.stains {
+        // Turned and nudged by where it fell, so a line of kills does not look stamped.
+        let turn = stain.at.x * 0.37 + stain.at.y * 0.91;
+        let at = stain.at + Vec2::from_angle(turn) * 0.15 * M;
+        let d = list.add(&art.splat, at, stain.size, 0.9);
+        d.angle = turn;
+        d.tint = Color::srgba(1., 1., 1., 0.6 * (stain.left / 3.).min(1.));
+    }
+
     for z in &game.zones {
         let fade = z.left.min(1.);
         let d = list.add(&art.glow, world((z.x, z.y)), z.radius * 2.4, 2.5);
