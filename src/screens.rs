@@ -102,7 +102,8 @@ fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     ui.spawn(node).with_children(|c| {
         label(c, "TOWER OF EXILE", 56., GOLD);
         label(c, "Place exiled Wardens. Grow their builds. Hold the road.", 18., DIM);
-        row(c, |r| {
+        // Not a `row`: its wrapping dropped the last Warden behind the start button.
+        c.spawn(Node { column_gap: px(6), ..default() }).with_children(|r| {
             for class in Class::ALL {
                 icon(r, art.warden(class), 72.);
             }
