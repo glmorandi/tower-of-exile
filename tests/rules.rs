@@ -14,12 +14,6 @@ fn fighter(skill: usize) -> Fighter {
 /// Plays the run to its end with everyone affordable on the field.
 fn spend_points(p: &mut Profile) {
     for m in 0..p.roster.len() {
-        let class = p.roster[m].class;
-        if p.roster[m].spec.is_none()
-            && let Some(s) = SPECS.iter().position(|s| s.class == class) {
-                p.choose_spec(m, s);
-            }
-        while p.take_spec_node(m) {}
         while let Some(n) = (0..NODES).find(|&n| p.roster[m].can_take(n)) {
             p.take_passive(m, n);
         }
@@ -72,7 +66,7 @@ fn a_leak_costs_1_life_an_elite_10() {
 
 fn survivors(explode: f32) -> usize {
     let mut g = Game::new(1, vec![], 1);
-    let mut f = fighter(10);
+    let mut f = fighter(2);
     f.attacks[0].chains.explode = explode;
     g.place(f, 0);
     g.phase = Phase::Build;
@@ -94,17 +88,6 @@ fn survivors(explode: f32) -> usize {
 fn explosions_chain_through_a_damaged_pack() {
     assert!(survivors(0.) >= 6);
     assert_eq!(survivors(0.2), 0);
-}
-
-#[test]
-fn a_support_only_works_on_skills_it_fits_and_when_its_socket_is_open() {
-    let mut p = Profile::new(3);
-    let base = p.roster[0].fighter().attacks[0].damage;
-    p.roster[0].slots[0].supports[0] = Some(Gem::new(GemKind::Support(13))); // Wildfire on physical Volley
-    assert_eq!(p.roster[0].fighter().attacks[0].damage, base);
-    p.roster[0].slots[0].supports[0] = Some(Gem::new(GemKind::Support(0)));
-    assert!(p.roster[0].fighter().attacks[0].damage > base);
-    assert_eq!(p.roster[0].open_supports(0), 1, "level 1 opens one socket");
 }
 
 #[test]
@@ -266,7 +249,7 @@ fn every_build_spot_is_beside_its_path_and_apart_from_the_others() {
 /// Kills the rearmost of two enemies with one chain effect on, and returns the other.
 fn neighbour_after_death(set: impl Fn(&mut Chains), prepare: impl Fn(&mut Enemy), kind: Damage) -> Enemy {
     let mut g = Game::new(1, vec![], 1);
-    let mut f = fighter(10);
+    let mut f = fighter(2);
     f.attacks[0].kind = kind;
     set(&mut f.attacks[0].chains);
     g.place(f, 0);
@@ -299,29 +282,6 @@ fn each_chain_effect_reaches_the_neighbour() {
 }
 
 #[test]
-fn identical_auras_do_not_stack() {
-    let damage_with = |banners: usize| {
-        let mut g = Game::new(1, vec![], 1);
-        g.gold = 1000;
-        for i in 0..banners {
-            let mut f = fighter(11);
-            f.id = 100 + i as u32;
-            g.place(f, [0, 4][i]);
-        }
-        let mut cleaver = fighter(10);
-        cleaver.attacks[0].range = 3.;
-        g.place(cleaver, 5);
-        g.start_wave();
-        g.spawn(5., 1000., false);
-        g.step(DT);
-        1000. - g.enemies.iter().find(|e| e.max_hp == 1000.).unwrap().hp
-    };
-    assert!(damage_with(1) > damage_with(0));
-    // Crits can't differ: both runs share the seed and the same number of rolls.
-    assert_eq!(damage_with(2), damage_with(1));
-}
-
-#[test]
 fn uniques_change_the_damage_type_and_cull_spares_bosses() {
     let mut p = Profile::new(3);
     p.roster[0].items[2] = Some(Item { slot: Slot::Amulet, class: None, rarity: Rarity::Unique, level: 1, affixes: vec![], unique: Some(0), crafted: None, base: None });
@@ -329,7 +289,7 @@ fn uniques_change_the_damage_type_and_cull_spares_bosses() {
     assert_eq!((a.kind, a.chains.proliferate), (Damage::Fire, true));
 
     let mut g = Game::new(1, vec![], 1);
-    let mut f = fighter(10);
+    let mut f = fighter(2);
     f.attacks[0].cull = 0.5;
     g.place(f, 0);
     g.start_wave();
@@ -384,7 +344,7 @@ fn winning_a_pinnacle_map_gives_its_own_unique() {
     p.start_map(Some(0));
     let g = p.run.as_mut().unwrap();
     // One absurdly strong Warden stands in for a finished build.
-    let mut f = fighter(10);
+    let mut f = fighter(2);
     (f.attacks[0].damage, f.attacks[0].range, f.attacks[0].rate) = (1e12, 100., 60.);
     g.place(f, 0);
     g.wave = WAVES - 1;
@@ -397,20 +357,6 @@ fn winning_a_pinnacle_map_gives_its_own_unique() {
     assert_eq!(p.run.as_ref().unwrap().phase, Phase::Won);
     assert!(p.stash.iter().any(|i| i.unique == Some(PINNACLE_UNIQUES + 1)));
     assert_eq!((p.pinnacle_wins, p.best_tier), (1, 0));
-}
-
-#[test]
-fn a_second_path_opens_at_level_20_and_shares_passive_points() {
-    let mut p = Profile::new(3);
-    let spec = SPECS.iter().position(|s| s.class == Class::Ranger).unwrap();
-    assert!(!p.choose_spec(0, spec));
-    p.roster[0].level = 20;
-    assert!(!p.choose_spec(0, spec + 3), "another class's path");
-    assert!(p.choose_spec(0, spec));
-    let points = p.roster[0].points();
-    assert!(p.take_spec_node(0));
-    assert_eq!(p.roster[0].points(), points - 1);
-    assert_eq!(p.roster[0].fighter().attacks.len(), 2);
 }
 
 #[test]
@@ -485,45 +431,6 @@ fn a_pinnacle_boss_that_gets_through_ends_the_attempt() {
     assert_eq!(lives_after(MapKind::Normal).0, 75);
 }
 
-fn support(name: &str) -> usize {
-    SUPPORTS.iter().position(|s| s.name == name).unwrap()
-}
-
-#[test]
-fn a_support_goes_where_it_fits_and_follows_converted_damage() {
-    let mut p = Profile::new(3);
-    let m = &mut p.roster[0];
-    m.slots[0].supports.fill(None);
-    if m.slots.len() < 2 {
-        let spare = m.slots[0].clone();
-        m.slots.push(spare);
-    }
-    m.slots[1].supports.fill(None);
-    m.slots[1].skill = Some(Gem::new(GemKind::Skill(1))); // a poison skill
-    let toxin = SUPPORTS.iter().position(|s| s.fits == Fits::Type(Damage::Poison)).unwrap();
-    assert_eq!(SKILLS[1].kind, Damage::Poison);
-    assert_eq!(m.free_socket(GemKind::Support(toxin)).map(|s| s.0), Some(1));
-
-    let fire = SUPPORTS.iter().position(|s| s.fits == Fits::Type(Damage::Fire)).unwrap();
-    assert!(!m.fits(fire, 0));
-    m.items[2] = Some(Item { slot: Slot::Amulet, class: None, rarity: Rarity::Unique, level: 1, affixes: vec![], unique: Some(0), crafted: None, base: None });
-    assert!(m.fits(fire, 0), "Emberheart makes arrows burn");
-}
-
-#[test]
-fn area_widens_bursts_and_pierce_adds_jumps() {
-    let mut p = Profile::new(3);
-    let m = &mut p.roster[0];
-    for (skill, support_name) in [(10, "Widen"), (7, "Pierce")] {
-        m.slots[0].skill = Some(Gem::new(GemKind::Skill(skill)));
-        m.slots[0].supports.fill(None);
-        let before = m.fighter().attacks[0].clone();
-        m.slots[0].supports[0] = Some(Gem::new(GemKind::Support(support(support_name))));
-        let after = m.fighter().attacks[0].clone();
-        assert!(after.range > before.range || after.shape != before.shape, "{support_name} did nothing");
-    }
-}
-
 #[test]
 fn leaving_after_reloading_during_the_first_wave_still_costs() {
     let mut p = Profile::new(3);
@@ -536,12 +443,33 @@ fn leaving_after_reloading_during_the_first_wave_still_costs() {
 }
 
 #[test]
-fn every_class_has_a_start_nine_notables_three_paths_and_a_skill() {
+fn every_class_has_a_start_nine_notables_and_a_primary_gem() {
     for class in Class::ALL {
         assert_eq!((0..NODES).filter(|&n| notable(n).is_some_and(|i| NOTABLES[i].1 == class)).count(), 9, "{}", class.name());
-        assert_eq!(SPECS.iter().filter(|s| s.class == class).count(), 3, "{}", class.name());
-        assert!(notable(class_start(class)).is_none() && DROPPABLE.contains(&class.starting_skill()));
+        assert!(notable(class_start(class)).is_none() && class.starting_skill() < SKILLS.len());
     }
+}
+
+
+#[test]
+fn each_primary_gem_declares_its_damage_and_projectile_tags() {
+    for s in &SKILLS {
+        let damage = match s.kind {
+            Damage::Physical => Tag::Physical,
+            Damage::Fire => Tag::Fire,
+            Damage::Cold => Tag::Cold,
+            Damage::Lightning => Tag::Lightning,
+            Damage::Poison => Tag::Poison,
+        };
+        assert!(s.tags.contains(&damage), "{} is missing its damage tag", s.name);
+        assert_eq!(s.tags.contains(&Tag::Projectile), matches!(s.shape, Shape::Projectile(_)), "{}", s.name);
+    }
+}
+
+#[test]
+fn fireball_is_a_single_target_projectile() {
+    assert_eq!(SKILLS[1].name, "Fireball");
+    assert_eq!(SKILLS[1].shape, Shape::Projectile(0));
 }
 
 /// A warband of one, mid-wave with nothing left to spawn but what the test places.
@@ -554,40 +482,9 @@ fn lone(skill: usize) -> (Game, f32) {
 }
 
 #[test]
-fn minions_are_capped_and_hurt_what_they_meet() {
-    let (mut g, x) = lone(24);
-    g.spawn(x, 1e6, false);
-    for _ in 0..60 * 4 {
-        g.step(DT);
-    }
-    assert!((1..=4).contains(&g.minions.len()), "{} skeletons", g.minions.len());
-    assert!(g.enemies.iter().any(|e| e.max_hp == 1e6 && e.hp < 1e6));
-}
-
-#[test]
-fn ground_keeps_hurting_newcomers_then_fades() {
-    let (mut g, x) = lone(25);
-    g.spawn(x, 1e6, false);
-    g.step(DT);
-    assert_eq!(g.zones.len(), 1);
-    // The Warden goes quiet; the caltrops stay.
-    g.wardens[0].stun = 100.;
-    let at = g.enemies.iter().find(|e| e.max_hp == 1e6).unwrap().distance;
-    g.spawn(at - 0.8, 2e6, false);
-    for _ in 0..62 {
-        g.step(DT);
-    }
-    assert!(g.enemies.iter().any(|e| e.max_hp == 2e6 && e.hp < 2e6));
-    for _ in 0..60 * 5 {
-        g.step(DT);
-    }
-    assert!(g.zones.is_empty());
-}
-
-#[test]
 fn knockback_pushes_back_once_per_brace_and_never_a_boss() {
     let travelled = |boss: bool| {
-        let (mut g, x) = lone(26);
+        let (mut g, x) = lone(3);
         g.spawn(x, 1e6, false);
         if boss {
             g.enemies.iter_mut().for_each(|e| e.boss = Some(Boss::Jailer));
@@ -638,17 +535,14 @@ fn a_save_from_the_six_classes_keeps_its_wardens() {
     p.roster[0].level = 30;
     let mut save: serde_json::Value = serde_json::from_str(&p.save()).unwrap();
     save["version"] = 3.into();
-    for (i, (class, spec)) in [("Grave", 10), ("Trapper", 13), ("Storm", 16), ("Iron", 7)].into_iter().enumerate() {
+    for (i, class) in ["Grave", "Trapper", "Storm", "Iron"].into_iter().enumerate() {
         let m = &mut save["roster"][i];
         m["class"] = class.into();
-        m["spec"] = spec.into();
-        m["spec_taken"] = 2.into();
         m["passives"] = serde_json::json!([270]);
     }
     let r = Profile::load(&save.to_string()).unwrap().roster;
-    let got: Vec<_> = r.iter().map(|m| (m.class, m.spec, m.spec_taken, m.passives.len())).collect();
-    assert_eq!(got, [(Class::Mage, None, 0, 0), (Class::Ranger, None, 0, 0), (Class::Templar, Some(10), 2, 1), (Class::Warrior, Some(7), 2, 1)]);
-    assert_eq!(SPECS[10].name, "Windcaller");
+    let got: Vec<_> = r.iter().map(|m| (m.class, m.passives.len())).collect();
+    assert_eq!(got, [(Class::Mage, 0), (Class::Ranger, 0), (Class::Templar, 1), (Class::Warrior, 1)]);
 }
 
 #[test]
@@ -672,7 +566,7 @@ fn an_item_is_named_for_its_bonuses_and_its_base_adds_one() {
 
 #[test]
 fn knockback_can_never_pin_an_enemy_in_place() {
-    let (mut g, x) = lone(26);
+    let (mut g, x) = lone(3);
     g.wardens[0].fighter.attacks[0].knockback = 2.;
     g.wardens[0].fighter.attacks[0].slow = 0.75;
     g.spawn(x - 1., 1e12, false);
@@ -683,43 +577,9 @@ fn knockback_can_never_pin_an_enemy_in_place() {
 }
 
 #[test]
-fn every_path_node_and_minion_support_changes_what_its_warden_does() {
-    let mut p = Profile::new(3);
-    for (i, spec) in SPECS.iter().enumerate().filter(|(_, s)| !matches!(SKILLS[s.skill].shape, Shape::Aura(_) | Shape::Curse(_))) {
-        let m = p.roster.iter_mut().find(|m| m.class == spec.class).unwrap();
-        (m.level, m.spec) = (20, Some(i));
-        let mut before = String::new();
-        for taken in 0..=5 {
-            m.spec_taken = taken;
-            let own = m.fighter().attacks.pop().unwrap();
-            let now = serde_json::to_string(&own).unwrap();
-            // Aura nodes pay off through gems, not the path's own skill.
-            let aura = taken > 0 && matches!(spec.nodes[taken - 1], [Mod::AuraEffect(_)]);
-            assert!(aura || now != before, "{} node {taken} does nothing", spec.name);
-            before = now;
-        }
-    }
-}
-
-#[test]
-fn legion_raises_more_minions_and_haste_makes_them_swing_faster() {
-    let damage = |set: fn(&mut Attack)| {
-        let (mut g, x) = lone(24);
-        set(&mut g.wardens[0].fighter.attacks[0]);
-        g.spawn(x, 1e6, false);
-        for _ in 0..90 {
-            g.step(DT);
-        }
-        1e6 - g.enemies.iter().find(|e| e.max_hp == 1e6).unwrap().hp
-    };
-    let plain = damage(|_| {});
-    assert!(damage(|a| a.projectiles += 2) > plain);
-    assert!(damage(|a| a.rate *= 1.4) > plain);
-}
-
-#[test]
 fn constant_cold_can_never_freeze_an_enemy_for_ever() {
-    let (mut g, x) = lone(6);
+    let (mut g, x) = lone(0);
+    g.wardens[0].fighter.attacks[0].kind = Damage::Cold;
     g.wardens[0].fighter.attacks[0].rate = 60.;
     g.wardens[0].fighter.attacks[0].range = 100.;
     g.spawn(x, 1e12, false);
@@ -840,8 +700,6 @@ fn terrain_gives_and_takes_only_while_the_warden_stands_on_it() {
     assert!(on.chains.explode > off.chains.explode && on.range < off.range);
     let (on, off) = on_and_off(Terrain::Shrine, 0);
     assert!(on.damage < off.damage);
-    let (on, off) = on_and_off(Terrain::Shrine, 11); // War Banner
-    assert!(on.damage > off.damage, "the aura grows");
 }
 
 #[test]
@@ -889,7 +747,7 @@ fn runners_are_faster_and_frailer_than_the_rest_of_the_wave() {
 #[test]
 fn a_splitter_leaves_two_halves_that_each_cost_a_life_and_give_nothing() {
     let mut g = Game::new(1, vec![], 1);
-    g.place(fighter(10), 0);
+    g.place(fighter(2), 0);
     g.start_wave();
     let (x, _) = g.spot(0);
     g.step(DT);
@@ -915,7 +773,7 @@ fn a_splitter_leaves_two_halves_that_each_cost_a_life_and_give_nothing() {
 #[test]
 fn killing_the_halves_pays_nothing_and_they_do_not_split_again() {
     let mut g = Game::new(1, vec![], 1);
-    let mut f = fighter(10);
+    let mut f = fighter(2);
     (f.attacks[0].damage, f.attacks[0].rate, f.attacks[0].range) = (1000., 30., 100.);
     g.place(f, 0);
     g.start_wave();
@@ -1007,9 +865,9 @@ fn a_save_from_before_target_orders_still_loads() {
 /// A Warden with an idle cooldown attack and a Fireball waiting for `trigger`; `x` is under its spot.
 fn triggered(trigger: Trigger) -> (Game, f32) {
     let mut g = Game::new(1, vec![], 1);
-    let mut f = fighter(10);
+    let mut f = fighter(2);
     f.attacks[0].range = 0.1;
-    let mut fireball = fighter(5).attacks[0].clone();
+    let mut fireball = fighter(1).attacks[0].clone();
     fireball.trigger = Some(trigger);
     f.attacks.push(fireball);
     g.place(f, 0);
@@ -1099,10 +957,10 @@ fn skills_that_trigger_each_other_cannot_loop() {
     let mut g = Game::new(1, vec![], 1);
     g.gold = 1000;
     for (id, spot) in [(1, 4), (2, 5)] {
-        let mut f = fighter(10);
+        let mut f = fighter(2);
         f.id = id;
         for trigger in [Trigger::FrozenKill, Trigger::Kills(1)] {
-            let mut a = fighter(5).attacks[0].clone();
+            let mut a = fighter(1).attacks[0].clone();
             (a.trigger, a.damage, a.range, a.chains.explode) = (Some(trigger), 1e6, 20., 1.);
             f.attacks.push(a);
         }
@@ -1120,34 +978,6 @@ fn skills_that_trigger_each_other_cannot_loop() {
         casts += fire_casts(&g);
     }
     assert!(casts > 0 && casts <= 4 * ((5. * rate).ceil() as usize + 1), "{casts} casts");
-}
-
-#[test]
-fn a_trigger_gem_needs_another_attack_and_only_one_counts_per_skill() {
-    let mut p = Profile::new(3);
-    let m = &mut p.roster[0];
-    m.level = 10;
-    m.slots = vec![SkillSlot { skill: Some(Gem::new(GemKind::Skill(5))), supports: vec![None; 2] }];
-    let plain = m.fighter().attacks[0].clone();
-    m.slots[0].supports[0] = Some(Gem::new(GemKind::Support(support("Massacre"))));
-    let alone = &m.fighter().attacks[0];
-    assert_eq!((m.idle_trigger(), alone.trigger, alone.damage), (Some(0), None, plain.damage));
-
-    m.slots.push(SkillSlot { skill: Some(Gem::new(GemKind::Skill(0))), supports: vec![None; 2] });
-    let linked = m.fighter().attacks[0].clone();
-    assert_eq!(linked.trigger, Some(Trigger::Kills(10)));
-    assert!(linked.damage > plain.damage);
-    let volley = m.fighter().attacks[1].clone();
-    assert!((m.dps() - volley.damage * volley.rate * (1. + volley.crit * (volley.crit_damage - 1.))).abs() < 0.01);
-
-    m.slots[0].supports[1] = Some(Gem::new(GemKind::Support(support("Last Stand"))));
-    let both = &m.fighter().attacks[0];
-    assert_eq!((both.trigger, both.damage), (linked.trigger, linked.damage), "the second trigger adds nothing");
-
-    // Both skills triggered: the first keeps its cooldown.
-    m.slots[1].supports[0] = Some(Gem::new(GemKind::Support(support("Cold Harvest"))));
-    let fighter = m.fighter();
-    assert_eq!(fighter.attacks.iter().map(|a| a.trigger).collect::<Vec<_>>(), [None, Some(Trigger::FrozenKill)]);
 }
 
 #[test]
@@ -1169,7 +999,7 @@ fn load_report() {
     for (count, hp) in [(250, 60.), (325, 60.), (400, 60.), (250, 1000.), (325, 1000.), (400, 1000.)] {
         let mut g = Game::new(1, vec![], 1);
         (g.gold, g.lives) = (1000, 1_000_000);
-        for (n, skill) in [0, 5, 6, 7, 1].into_iter().enumerate() {
+        for (n, skill) in [0, 1, 2, 3, 0].into_iter().enumerate() {
             let mut f = fighter(skill);
             f.id = n as u32;
             f.attacks[0].chains = Chains { explode: 0.15, proliferate: true, shatter: true, shock_jump: true, bleed: true, poison: true };

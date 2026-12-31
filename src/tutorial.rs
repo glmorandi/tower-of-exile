@@ -25,9 +25,9 @@ const STEPS: [Step; 8] = [
     act("Open a map", "In the Maps tab, press Run on Tier 1. It is free and you can repeat it."),
     act("Place a Warden", "Tap a ringed spot next to the road (or press 1-9). Placing costs gold; tap the Warden again to take them back."),
     act("Start the wave", "Press Start wave (Space). Kills pay gold for more Wardens."),
-    read("Loot and speed", "Items, gems and maps drop from enemies and are yours when the wave ends. Faster and Slower change the game speed."),
+    read("Loot and speed", "Items and maps drop from enemies and are yours when the wave ends. Faster and Slower change the game speed."),
     act("Open the build", "Between waves, press Edit build to make the selected Warden stronger."),
-    read("Grow the build", "Gear: equip drops. Skills: socket gems. Passives: spend points from level ups. Path: pick a specialisation. Esc goes back to the map."),
+    read("Grow the build", "Gear: equip drops. Skills: socket gems. Passives: spend points from level ups. Esc goes back to the map."),
     read("You're ready", "Press Stats (Tab) on the map to see who does the damage. Higher tiers hit harder and drop better loot."),
 ];
 
@@ -44,7 +44,7 @@ pub(crate) fn advance(s: &mut Session) {
             1 => run.is_some(),
             2 => run.is_some_and(|g| !g.wardens.is_empty()),
             3 => run.is_some_and(|g| g.wave > 0 || g.phase != Phase::Build),
-            5 => matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree | Screen::Spec),
+            5 => matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree),
             _ => false,
         };
         if !done {
@@ -64,7 +64,7 @@ pub(crate) fn card(ui: &mut ChildSpawnerCommands, s: &Session) {
     match s.screen {
         Screen::Battle => (node.position_type, node.top, node.right, node.width) = (PositionType::Absolute, px(66), px(8), px(480)),
         Screen::Tree => (node.position_type, node.top, node.left, node.width) = (PositionType::Absolute, px(200), px(8), px(300)),
-        Screen::Gear | Screen::Gems | Screen::Spec => (node.position_type, node.bottom, node.right, node.width) = (PositionType::Absolute, px(8), px(8), px(480)),
+        Screen::Gear | Screen::Gems => (node.position_type, node.bottom, node.right, node.width) = (PositionType::Absolute, px(8), px(8), px(480)),
         _ => {}
     }
     // Hovered makes taps on the card stop here instead of reaching the map or tree under it.

@@ -1,4 +1,4 @@
-//! Crafting, specializations and the commander tree.
+//! Crafting and the commander tree.
 use crate::data::*;
 use crate::meta::{Affix, Item, Profile, Rarity, Slot};
 
@@ -114,25 +114,6 @@ impl Profile {
             self.maps[map].mods.push(missing[pick]);
         }
         self.orbs[orb] -= 1;
-        true
-    }
-
-    /// Choosing a specialization is free; so is choosing again, which hands its points back.
-    pub fn choose_spec(&mut self, merc: usize, spec: usize) -> bool {
-        let Some(m) = self.roster.get_mut(merc) else { return false };
-        if m.level < SPEC_LEVEL || SPECS.get(spec).is_none_or(|s| s.class != m.class) {
-            return false;
-        }
-        (m.spec, m.spec_taken) = (Some(spec), 0);
-        true
-    }
-
-    pub fn take_spec_node(&mut self, merc: usize) -> bool {
-        let Some(m) = self.roster.get_mut(merc) else { return false };
-        if m.spec.is_none() || m.spec_taken >= 5 || m.points() == 0 {
-            return false;
-        }
-        m.spec_taken += 1;
         true
     }
 

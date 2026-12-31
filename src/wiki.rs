@@ -7,18 +7,16 @@ use crate::{Action, Screen, color};
 use bevy::prelude::*;
 
 const SKILLS_PER_PAGE: usize = 12;
-const SUPPORTS_PER_PAGE: usize = 15;
 
 pub(crate) fn wiki(ui: &mut ChildSpawnerCommands, section: u8, page: usize, art: &Art) {
     row(ui, |r| {
-        for (i, name) in ["Wardens", "Skills", "Supports", "Enemies"].into_iter().enumerate() {
+        for (i, name) in ["Wardens", "Skills", "Enemies"].into_iter().enumerate() {
             button(r, name, Action::Go(Screen::Wiki(i as u8)), section == i as u8);
         }
     });
     match section {
         0 => wardens(ui, art),
         1 => skills(ui, page),
-        2 => supports(ui, page),
         _ => enemies(ui, art),
     }
 }
@@ -34,12 +32,6 @@ fn wardens(ui: &mut ChildSpawnerCommands, art: &Art) {
                 let (attribute, identity) = class.identity();
                 label(c, format!("{attribute}: {identity}"), 14., DIM);
                 label(c, format!("Starts with {}", SKILLS[class.starting_skill()].blurb()), 14., Color::WHITE);
-                label(c, format!("Paths, from level {SPEC_LEVEL}:"), 13., DIM);
-                for spec in SPECS.iter().filter(|s| s.class == class) {
-                    label(c, format!("{}: casts {}", spec.name, SKILLS[spec.skill].name), 14., GOLD);
-                    let bonuses: Vec<_> = spec.nodes.iter().map(|n| mod_text(n)).collect();
-                    label(c, bonuses.join(", "), 12., DIM);
-                }
             });
         }
     });
@@ -47,20 +39,14 @@ fn wardens(ui: &mut ChildSpawnerCommands, art: &Art) {
 
 /// How a player gets a skill.
 fn source(skill: usize) -> String {
-    if let Some(spec) = SPECS.iter().find(|s| s.skill == skill) {
-        return format!("{} path: {}", spec.class.name(), spec.name);
-    }
     match Class::ALL.into_iter().find(|c| c.starting_skill() == skill) {
-        Some(class) => format!("Starts on the {}; drops as a gem", class.name()),
-        None => "Drops as a gem".into(),
+        Some(class) => format!("Starts on the {}", class.name()),
+        None => "Not obtainable yet".into(),
     }
 }
 
 fn skills(ui: &mut ChildSpawnerCommands, page: usize) {
-    // Skills of retired paths stay in the table but can't be had.
-    let known: Vec<usize> = (0..SKILLS.len()).filter(|i| DROPPABLE.contains(i) || SPECS.iter().any(|s| s.skill == *i)).collect();
-    grid(ui, page, known.len(), SKILLS_PER_PAGE, 290., |c, n| {
-        let i = known[n];
+    grid(ui, page, SKILLS.len(), SKILLS_PER_PAGE, 290., |c, i| {
         let s = &SKILLS[i];
         label(c, s.name, 17., GOLD);
         label(c, s.how(), 13., Color::WHITE);
@@ -77,26 +63,6 @@ fn skills(ui: &mut ChildSpawnerCommands, page: usize) {
             label(c, format!("Always: {}", mod_text(s.innate)), 13., DIM);
         }
         label(c, source(i), 12., GOOD);
-    });
-}
-
-fn supports(ui: &mut ChildSpawnerCommands, page: usize) {
-    label(ui, "Support gems go in the sockets under a skill and change only that skill.", 14., DIM);
-    label(ui, "Triggers: the skill is cast where the event happens, never faster than its normal rate. A Warden needs another attack skill on cooldown.", 14., DIM);
-    grid(ui, page, SUPPORTS.len(), SUPPORTS_PER_PAGE, 290., |c, i| {
-        let s = &SUPPORTS[i];
-        label(c, s.name, 17., GOLD);
-        label(c, mod_text(s.mods), 13., Color::WHITE);
-        let works = match s.fits {
-            Fits::Any | Fits::Attack => "any damaging skill".into(),
-            Fits::Projectile => "shots and jumps".into(),
-            Fits::Area => "blasts, bursts and ground".into(),
-            Fits::Support => "auras and curses".into(),
-            Fits::Type(t) => format!("{t:?} damage skills"),
-            Fits::Lasting => "ground and minions".into(),
-            Fits::Minion => "minions".into(),
-        };
-        label(c, format!("Works with {works}"), 12., GOOD);
     });
 }
 

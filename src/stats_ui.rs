@@ -78,7 +78,7 @@ fn body(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art, game: &Game) {
     label(ui, "MAP STATISTICS  (Tab to close)", 20., GOLD);
     let time = game.time as u32;
     label(ui, format!("Wave {} ({phase}) | {}:{:02} of combat | {} damage, {:.0}/s | {kills} kills", game.wave, time / 60, time % 60, number(total), total / game.time.max(1.)), 14., DIM);
-    label(ui, format!("Lives {} ({} lost) | Gold {} | Wardens {}/{} | Found {} items, {} gems, {} maps, {} level ups", game.lives, game.leaked, game.gold, game.wardens.len(), game.cap, t.items.len(), t.gems, t.maps, t.levels), 14., DIM);
+    label(ui, format!("Lives {} ({} lost) | Gold {} | Wardens {}/{} | Found {} items, {} maps, {} level ups", game.lives, game.leaked, game.gold, game.wardens.len(), game.cap, t.items.len(), t.maps, t.levels), 14., DIM);
     if game.stats.is_empty() {
         text(ui, "No damage yet. Start a wave.");
         return;

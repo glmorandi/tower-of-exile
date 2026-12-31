@@ -66,7 +66,7 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
         }
         let column = Node { flex_direction: FlexDirection::Column, row_gap: px(6), ..default() };
         // Where the card would push or cover what it explains, it floats above the screen.
-        let floating = matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree | Screen::Spec);
+        let floating = matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree);
         root.spawn(column.clone()).with_children(|top| {
             header(top, &s, &art);
             if !floating {
@@ -82,7 +82,6 @@ pub(crate) fn rebuild(mut commands: Commands, mut s: ResMut<Session>, art: Res<A
             Screen::Gear => build_ui::gear(body, &s, &art),
             Screen::Gems => build_ui::gems(body, &s),
             Screen::Tree => build_ui::tree(body, &s),
-            Screen::Spec => build_ui::specs(body, &s),
             Screen::Craft => craft(body, &s),
             Screen::Commander => commander(body, &s),
             Screen::Wiki(section) => wiki(body, section, s.page, &art),
@@ -119,7 +118,7 @@ fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
             label(c, format!("Best tier {} | {} Wardens | {} coin", p.best_tier, p.roster.len(), p.coin), 15., DIM);
         }
         columns(c, |cols| {
-            for (head, body) in [("1. Pick a map", "Higher tiers hit harder and drop better loot."), ("2. Place Wardens", "Tap a spot on the road side, then start the wave."), ("3. Grow the build", "Gear, skill gems, passives and a second path.")] {
+            for (head, body) in [("1. Pick a map", "Higher tiers hit harder and drop better loot."), ("2. Place Wardens", "Tap a spot on the road side, then start the wave."), ("3. Grow the build", "Gear, skill gems and passives.")] {
                 panel(cols, 220., EDGE, |card| {
                     label(card, head, 16., GOLD);
                     label(card, body, 14., DIM);
@@ -139,7 +138,7 @@ fn title(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
 
 fn header(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art) {
     let p = &s.profile;
-    let build = matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree | Screen::Spec);
+    let build = matches!(s.screen, Screen::Gear | Screen::Gems | Screen::Tree);
     if s.screen != Screen::Battle {
         row(ui, |r| {
             button(r, "Title", Action::Go(Screen::Title), false);
@@ -446,7 +445,7 @@ fn results(ui: &mut ChildSpawnerCommands, s: &Session, art: &Art, won: bool) {
         p.spawn((Text::new(if won { "MAP WON" } else { "MAP LOST" }), TextFont { font_size: FontSize::Px(28.), ..default() }, TextColor(edge)));
         let coin = i64::from(s.profile.coin) - i64::from(t.coin_before);
         text(p, format!("{} kills | {coin:+} coin | {} level ups", t.kills, t.levels));
-        text(p, format!("{} items, {} gems, {} maps kept", t.items.len(), t.gems, t.maps));
+        text(p, format!("{} items, {} maps kept", t.items.len(), t.maps));
         if !won {
             text(p, "Try a lower tier, better gear or another Warden mix.");
         }

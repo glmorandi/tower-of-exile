@@ -134,7 +134,7 @@ impl Fx {
         let n = self.drops.len();
         let at = world(d.at) + Vec2::from_angle(n as f32 * 2.4) * (0.2 + (n % 3) as f32 * 0.2) * M;
         if self.drops.len() >= MAX_DROPS {
-            // Keys, maps, orbs and gems matter as much as a Rare.
+            // Keys, maps and orbs matter as much as a Rare.
             let rank = |r: Option<Rarity>| r.unwrap_or(Rarity::Rare);
             let weakest = (0..self.drops.len()).min_by_key(|&i| rank(self.drops[i].rarity)).unwrap();
             if rank(self.drops[weakest].rarity) >= rank(d.rarity) {

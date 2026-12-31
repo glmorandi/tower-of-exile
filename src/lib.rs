@@ -38,10 +38,9 @@ pub(crate) enum Screen {
     Gear,
     Gems,
     Tree,
-    Spec,
     Craft,
     Commander,
-    /// The reference pages: Wardens, skills, supports.
+    /// The reference pages: Wardens, skills, enemies.
     Wiki(u8),
     Battle,
 }
@@ -102,8 +101,6 @@ pub(crate) enum Action {
     SalvageGem(usize),
     Socket(usize),
     Unsocket(usize, Option<usize>),
-    /// Put a bag gem where a support already is: gem, skill slot, socket.
-    Swap(usize, usize, usize),
     TakeNode,
     Respec,
     Zoom,
@@ -113,8 +110,6 @@ pub(crate) enum Action {
     MapOrb(usize, usize),
     StartEndless,
     Buy(usize),
-    ChooseSpec(usize),
-    SpecNode,
     Mute,
     Auto,
     /// Close a finished map and go straight to a screen.
@@ -396,7 +391,7 @@ fn act(s: &mut Session, action: Action) {
             }
         }
         Action::Socket(gem) => {
-            let free = p.gems.get(gem).and_then(|g| p.roster[merc].free_socket(g.kind));
+            let free = p.roster[merc].free_socket();
             match free {
                 Some((slot, support)) => {
                     if !p.socket(merc, slot, support, gem) {
@@ -407,11 +402,6 @@ fn act(s: &mut Session, action: Action) {
             }
         }
         Action::Unsocket(slot, support) => p.unsocket(merc, slot, support),
-        Action::Swap(gem, slot, support) => {
-            if !p.socket(merc, slot, Some(support), gem) {
-                s.message = "That gem belongs to another Warden.".into();
-            }
-        }
         Action::TakeNode => {
             if let Some(node) = s.node {
                 p.take_passive(merc, node);
@@ -448,12 +438,6 @@ fn act(s: &mut Session, action: Action) {
         }
         Action::Buy(node) => {
             p.buy_commander(node);
-        }
-        Action::ChooseSpec(spec) => {
-            p.choose_spec(merc, spec);
-        }
-        Action::SpecNode => {
-            p.take_spec_node(merc);
         }
     }
     // Mid-wave, the save made at the start of the wave stays the resume point.
@@ -629,7 +613,7 @@ fn advance(mut commands: Commands, time: Res<Time>, mut s: ResMut<Session>, mut 
             fx.drop_at(&drop, &mut commands);
         }
         if let Some(r) = report {
-            s.message = format!("Wave done: {} items, {} gems, {} maps, {} level ups.", r.items, r.gems, r.maps, r.levels);
+            s.message = format!("Wave done: {} items, {} maps, {} level ups.", r.items, r.maps, r.levels);
             if !r.finds.is_empty() {
                 let mut finds = r.finds.clone();
                 finds.dedup();

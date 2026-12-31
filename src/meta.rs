@@ -168,7 +168,6 @@ impl Item {
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
 pub enum GemKind {
     Skill(usize),
-    Support(usize),
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, Debug)]
@@ -185,20 +184,9 @@ impl Gem {
     pub fn new(kind: GemKind) -> Gem {
         Gem { kind, level: 1, xp: 0, owner: None }
     }
-    /// What a support gem adds to the skill it is linked to, level bonus included.
-    pub fn support_mods(&self) -> Vec<Mod> {
-        let GemKind::Support(i) = self.kind else { return Vec::new() };
-        let mut mods = SUPPORTS[i].mods.to_vec();
-        if self.level > 1 {
-            mods.push(Mod::Damage(0.02 * (self.level - 1) as f32));
-        }
-        mods
-    }
     pub fn name(&self) -> String {
-        match self.kind {
-            GemKind::Skill(i) => format!("{} {}", SKILLS[i].name, self.level),
-            GemKind::Support(i) => format!("{} {} (support)", SUPPORTS[i].name, self.level),
-        }
+        let GemKind::Skill(i) = self.kind;
+        format!("{} {}", SKILLS[i].name, self.level)
     }
 }
 
@@ -223,10 +211,6 @@ pub struct Merc {
     pub items: [Option<Item>; 5],
     pub passives: Vec<usize>,
     #[serde(default)]
-    pub spec: Option<usize>,
-    #[serde(default)]
-    pub spec_taken: usize,
-    #[serde(default)]
     pub growth_speed: f32,
     /// Target order in battle: elites and bosses first instead of the leader.
     #[serde(default)]
@@ -235,7 +219,7 @@ pub struct Merc {
 
 impl Merc {
     pub fn points(&self) -> u32 {
-        self.level.saturating_sub((self.passives.len() + self.spec_taken) as u32)
+        self.level.saturating_sub(self.passives.len() as u32)
     }
     pub fn can_take(&self, node: usize) -> bool {
         self.points() > 0
@@ -249,50 +233,9 @@ impl Merc {
         [100, 500, 2000][self.rarity as usize]
     }
 
-    /// Whether a support does anything on a skill, after items change the damage type.
-    pub fn fits(&self, support: usize, skill: usize) -> bool {
-        let mut skill_damage = SKILLS[skill].kind;
-        for m in self.items.iter().flatten().flat_map(|i| i.modifiers()) {
-            if let Mod::Convert(to) = m {
-                skill_damage = to;
-            }
-        }
-        SUPPORTS[support].fits.accepts(&SKILLS[skill], skill_damage)
-    }
-
-    /// The empty socket a gem belongs in: for a support, one whose skill it fits.
-    pub fn free_socket(&self, gem: GemKind) -> Option<(usize, Option<usize>)> {
-        let GemKind::Support(k) = gem else {
-            return self.slots.iter().position(|s| s.skill.is_none()).map(|n| (n, None));
-        };
-        let open = |n: usize| (0..self.open_supports(n)).find(|&i| self.slots[n].supports[i].is_none()).map(|i| (n, Some(i)));
-        let fitting = |n: &usize| matches!(self.slots[*n].skill, Some(Gem { kind: GemKind::Skill(x), .. }) if self.fits(k, x));
-        (0..self.slots.len()).filter(fitting).find_map(open).or_else(|| (0..self.slots.len()).find_map(open))
-    }
-
-    /// The skill slot whose trigger support does nothing: a Warden keeps one attack on cooldown.
-    pub fn idle_trigger(&self) -> Option<usize> {
-        let attack = |s: usize| !matches!(SKILLS[s].shape, Shape::Aura(_) | Shape::Curse(_));
-        if self.spec.is_some_and(|s| attack(SPECS[s].skill)) {
-            return None;
-        }
-        let mut first = None;
-        for (n, slot) in self.slots.iter().enumerate() {
-            let Some(GemKind::Skill(index)) = slot.skill.map(|g| g.kind) else { continue };
-            if !attack(index) {
-                continue;
-            }
-            self.trigger_support(n, index)?;
-            first = first.or(Some(n));
-        }
-        first
-    }
-
-    /// The socket of the one trigger support that counts on a skill: the first that fits.
-    fn trigger_support(&self, slot: usize, skill: usize) -> Option<usize> {
-        self.slots[slot].supports.iter().take(self.open_supports(slot)).position(|g| {
-            matches!(g, Some(Gem { kind: GemKind::Support(s), .. }) if is_trigger(*s) && self.fits(*s, skill))
-        })
+    /// The first skill slot with no primary gem in it.
+    pub fn free_socket(&self) -> Option<(usize, Option<usize>)> {
+        self.slots.iter().position(|s| s.skill.is_none()).map(|n| (n, None))
     }
 
     /// Damage per second against one target, for comparing builds in menus.
@@ -318,37 +261,15 @@ impl Merc {
         for item in self.items.iter().flatten() {
             shared.extend(item.modifiers());
         }
-        if let Some(s) = self.spec {
-            shared.extend(SPECS[s].nodes[..self.spec_taken].iter().flat_map(|n| n.iter().copied()));
-        }
         shared.push(Mod::Speed(self.growth_speed * (self.level - 1) as f32));
         let mut attacks = Vec::new();
-        let idle = self.idle_trigger();
-        for (n, slot) in self.slots.iter().enumerate() {
+        for slot in &self.slots {
             let Some(gem) = slot.skill else { continue };
-            let GemKind::Skill(index) = gem.kind else { continue };
-            let mut mods = shared.clone();
-            let trigger = self.trigger_support(n, index).filter(|_| idle != Some(n));
-            for (socket, support) in slot.supports.iter().take(self.open_supports(n)).enumerate() {
-                let Some(support) = support else { continue };
-                let GemKind::Support(s) = support.kind else { continue };
-                // A second trigger, or an idle one, gives nothing at all.
-                if self.fits(s, index) && (!is_trigger(s) || trigger == Some(socket)) {
-                    mods.extend(support.support_mods());
-                }
-            }
-            attacks.push(build(index, &mods, gem.level, self.growth * (self.level - 1) as f32));
-        }
-        if let Some(s) = self.spec {
-            let level = (self.level / 5).clamp(1, GEM_CAP);
-            attacks.push(build(SPECS[s].skill, &shared, level, self.growth * (self.level - 1) as f32));
+            let GemKind::Skill(index) = gem.kind;
+            attacks.push(build(index, &shared, gem.level, self.growth * (self.level - 1) as f32));
         }
         Fighter { id: self.id, class: self.class, attacks, elite_first: self.elite_first }
     }
-}
-
-fn is_trigger(support: usize) -> bool {
-    SUPPORTS[support].mods.iter().any(|m| matches!(m, Mod::Trigger(_)))
 }
 
 fn build(index: usize, mods: &[Mod], gem_level: u32, growth: f32) -> Attack {
@@ -516,7 +437,6 @@ pub fn required_level(tier: u32) -> u32 {
 #[derive(Clone)]
 pub enum Loot {
     Item(Item),
-    Gem(GemKind),
     Map(Map),
     Component(usize),
     Orb(usize),
@@ -528,7 +448,7 @@ pub enum Loot {
 #[derive(Clone)]
 pub struct Drop {
     pub at: (f32, f32),
-    /// None for gems, maps, components and orbs.
+    /// None for maps, components and orbs.
     pub rarity: Option<Rarity>,
     pub slot: Option<Slot>,
     pub name: String,
@@ -538,7 +458,6 @@ pub struct Drop {
 #[derive(Default)]
 pub struct Report {
     pub items: usize,
-    pub gems: usize,
     pub maps: usize,
     pub levels: u32,
     /// Rare finds worth naming.
@@ -549,7 +468,6 @@ pub struct Report {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Tally {
     pub items: Vec<Item>,
-    pub gems: usize,
     pub maps: usize,
     pub levels: u32,
     pub kills: u32,
@@ -619,15 +537,6 @@ fn retire_classes(p: &mut Profile, text: &str) -> Option<()> {
         if matches!(o["class"].as_str(), Some("Grave" | "Trapper")) {
             m.passives.clear();
         }
-        // Their six paths sat between Warrior's and Templar's.
-        m.spec = match m.spec {
-            Some(s @ 0..9) => Some(s),
-            Some(s @ 15..18) => Some(s - 6),
-            _ => None,
-        };
-        if m.spec.is_none() {
-            m.spec_taken = 0;
-        }
     }
     Some(())
 }
@@ -644,8 +553,6 @@ impl Profile {
             m.traits.clear();
             p.roster.push(m);
         }
-        p.gems.extend([0, 1, 9, 25].map(|i| Gem::new(GemKind::Support(i))));
-        p.gems.extend([11, 13, 27, 28].map(|i| Gem::new(GemKind::Skill(i))));
         p.refresh_recruits();
         p
     }
@@ -682,7 +589,7 @@ impl Profile {
         Merc {
             id: self.next_id, name, class, rarity,
             growth: 0.01 + roll(&mut self.seed) * 0.02 + 0.005 * rarity as u32 as f32,
-            traits, level, xp: 0, slots, items: Default::default(), passives: Vec::new(), spec: None, spec_taken: 0,
+            traits, level, xp: 0, slots, items: Default::default(), passives: Vec::new(),
             growth_speed: roll(&mut self.seed) * 0.006,
             elite_first: false,
         }
@@ -769,17 +676,16 @@ impl Profile {
         }
     }
 
-    /// Puts a gem from the bag into a skill slot (`support` is None) or a support socket.
+    /// Puts a gem from the bag into a skill slot. Support sockets stay empty until supports are reworked.
     pub fn socket(&mut self, merc: usize, slot: usize, support: Option<usize>, gem: usize) -> bool {
         let Some(g) = self.gems.get(gem).copied() else { return false };
         let m = &mut self.roster[merc];
         if g.owner.is_some_and(|owner| owner != m.id) {
             return false;
         }
-        let target = match (support, g.kind) {
-            (None, GemKind::Skill(_)) => &mut m.slots[slot].skill,
-            (Some(s), GemKind::Support(_)) if s < m.open_supports(slot) => &mut m.slots[slot].supports[s],
-            _ => return false,
+        let target = match support {
+            None => &mut m.slots[slot].skill,
+            Some(_) => return false,
         };
         let old = target.replace(g);
         self.gems.remove(gem);
@@ -927,10 +833,6 @@ impl Profile {
             let item = self.roll_item(tier, if elite { Rarity::Magic } else { Rarity::Normal }, mods);
             self.fall(at, Loot::Item(item));
         }
-        if self.chance(0.003 * quantity) {
-            let gem = if self.chance(0.35) { GemKind::Skill(DROPPABLE[self.random(DROPPABLE.len())]) } else { GemKind::Support(self.random(SUPPORTS.len())) };
-            self.fall(at, Loot::Gem(gem));
-        }
         if self.chance(0.001 * quantity * (1. + 0.25 * self.rank(4) as f32)) && kind == MapKind::Normal {
             let up = u32::from(self.chance(0.2));
             let map = self.roll_map((tier + up).min(30));
@@ -950,7 +852,6 @@ impl Profile {
     fn fall(&mut self, at: (f32, f32), loot: Loot) {
         let (rarity, slot, name) = match &loot {
             Loot::Item(i) => (Some(i.rarity), Some(i.slot), i.name()),
-            Loot::Gem(g) => (None, None, Gem::new(*g).name()),
             Loot::Map(m) => (None, None, format!("Tier {} map", m.tier)),
             Loot::Component(c) => (None, None, crate::craft::COMPONENTS[*c].into()),
             Loot::Orb(o) => (None, None, format!("{} orb", crate::craft::ORBS[*o])),
@@ -966,12 +867,6 @@ impl Profile {
         for loot in std::mem::take(&mut self.pending) {
             match loot {
                 Loot::Item(item) => self.stow(item, report),
-                Loot::Gem(kind) => {
-                    if self.gems.len() < STASH {
-                        self.gems.push(Gem::new(kind));
-                        report.gems += 1;
-                    }
-                }
                 Loot::Map(map) => {
                     if let MapKind::Pinnacle(_) = map.kind {
                         report.finds.push("a pinnacle map".into());
@@ -1051,7 +946,6 @@ impl Profile {
             }
             _ => {}
         }
-        self.tally.gems += report.gems;
         self.tally.maps += report.maps;
         self.tally.levels += report.levels;
         self.tally.kills += kills;
